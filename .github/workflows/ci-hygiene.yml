@@ -1,0 +1,88 @@
+name: CI Hygiene
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    name: Hygiene & Secret Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify no real .env or forbidden handout files are tracked in git
+        run: |
+          env_files="$(git ls-files | grep -vE '(^|/)\.env\.example$' | grep -E '(^|/)\.env(\..+)?$' || true)"
+          if [ -n "$env_files" ]; then
+            echo "::error::Tracked .env files are forbidden:"
+            echo "$env_files"
+            exit 1
+          fi
+          handout_files="$(git ls-files '*AIE322*.pdf' '**/*AIE322*.pdf' 'HANDOUT_*.pdf' '**/HANDOUT_*.pdf' || true)"
+          if [ -n "$handout_files" ]; then
+            echo "::error::Tracked university handout PDFs are forbidden:"
+            echo "$handout_files"
+            exit 1
+          fi
+          echo "OK: No forbidden .env or handout files tracked."
+
+      - name: Run Gitleaks secret scan
+        run: |
+          GITLEAKS_VERSION="8.21.2"
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C /tmp gitleaks
+          /tmp/gitleaks detect --source . --verbose --redact
+
+      - name: Run ShellCheck on all shell scripts
+        run: |
+          mapfile -t sh_files < <(find . -type f -name '*.sh' \
+            -not -path './.git/*' \
+            -not -path './node_modules/*' \
+            -not -path './.venv/*' \
+            -not -path './dist/*')
+          if [ "${#sh_files[@]}" -eq 0 ]; then
+            echo "No shell scripts found; skipping ShellCheck."
+          else
+            echo "Checking ${#sh_files[@]} shell script(s) with ShellCheck..."
+            shellcheck "${sh_files[@]}"
+          fi
+
+      - name: Run Hadolint on all Dockerfiles (if present)
+        run: |
+          mapfile -t dockerfiles < <(find . -type f -name 'Dockerfile*' \
+            -not -path './.git/*' \
+            -not -path './node_modules/*' \
+            -not -path './.venv/*')
+          if [ "${#dockerfiles[@]}" -eq 0 ]; then
+            echo "No Dockerfiles found yet; skipping Hadolint."
+          else
+            HADOLINT_VERSION="v2.12.0"
+            curl -sSL -o /tmp/hadolint "https://github.com/hadolint/hadolint/releases/download/${HADOLINT_VERSION}/hadolint-Linux-x86_64"
+            chmod +x /tmp/hadolint
+            echo "Checking ${#dockerfiles[@]} Dockerfile(s) with Hadolint..."
+            /tmp/hadolint "${dockerfiles[@]}"
+          fi
+
+      - name: Validate Compose config (if compose.yaml exists)
+        run: |
+          if [ -f "compose.yaml" ]; then
+            echo "Validating compose.yaml..."
+            if [ -f ".env.example" ] && [ ! -f ".env" ]; then
+              docker compose --env-file .env.example -f compose.yaml config --quiet
+            else
+              docker compose -f compose.yaml config --quiet
+            fi
+            echo "OK: compose.yaml is valid."
+          else
+            echo "No compose.yaml present yet; skipping Compose validation."
+          fi

@@ -1,0 +1,36 @@
+# ==============================================================================
+# CODEOWNERS — GitHub handles only (never use personal email addresses)
+# ==============================================================================
+
+# Governance, CI & Repository Architecture (Role 1 — Lead & Env Architect)
+/LICENSE                                        @AbooSalh
+/CONTRIBUTING.md                                @AbooSalh
+/CODE_OF_CONDUCT.md                             @AbooSalh
+/SECURITY.md                                    @AbooSalh
+/.github/                                       @AbooSalh
+/docs/architecture.md                           @AbooSalh
+/docs/CONTRIBUTION_LOG.md                       @AbooSalh
+
+# Role 1: Environment & Shared Agent Contract
+/src/gridquest/env/                             @AbooSalh
+/src/gridquest/agents/base.py                   @AbooSalh
+/tests/test_env.py                              @AbooSalh
+
+# Role 2: Dynamic Programming & Analytical Plots
+/src/gridquest/agents/value_iteration.py        @yomnaElmenawy
+/src/gridquest/viz/plots.py                     @yomnaElmenawy
+/tests/test_value_iteration.py                  @yomnaElmenawy
+
+# Role 3: Temporal-Difference (Q-Learning) & Hyperparameter Sweep
+/src/gridquest/agents/q_learning.py             @Abdullrahmanalkady-cmd
+/experiments/sweep_td.py                        @Abdullrahmanalkady-cmd
+/tests/test_q_learning.py                       @Abdullrahmanalkady-cmd
+
+# Role 4: Policy Gradient (REINFORCE w/ Baseline) & Stability
+/src/gridquest/agents/reinforce.py              @Mostafa-abozead
+/tests/test_reinforce.py                        @Mostafa-abozead
+
+# Role 5: Evaluation, 2D Matplotlib Renderer & Robustness Bonus
+/src/gridquest/viz/renderer.py                  @Omaral-Mukhtar
+/src/gridquest/eval/                            @Omaral-Mukhtar
+/tests/test_eval.py                             @Omaral-Mukhtar

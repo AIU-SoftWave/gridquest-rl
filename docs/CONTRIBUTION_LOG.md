@@ -1,0 +1,33 @@
+# Team Contribution Log
+
+This log records each team member's concrete deliverables and verifiable GitHub evidence (merged PRs, code modules, test suites, experiment artifacts, figures, and report sections) for **AIE322 Project Section 5 (Team Contribution)**.
+
+> **Rule:** Every teammate updates their row(s) after each merged PR. Use GitHub `@handles` only (no personal emails).
+
+---
+
+## Role Overview & Circular PR Review Ring
+
+| Role | Member | Label | Primary Scope | Reviews PRs From |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Team Lead & Environment Architect** | `@AbooSalh` | `role:env` | Day-0 setup, 6×6 `GridQuestEnv`, exact $P(s',r\mid s,a)$, `BaseAgent`, MDP spec, Report §§1–2 & §7 | `@yomnaElmenawy` |
+| **2. Dynamic Programming & Analytical Plots** | `@yomnaElmenawy` | `role:dp` | Value Iteration, `viz/plots.py`, Variant 1 diagnostics, Report §§3–4 (DP) | `@Abdullrahmanalkady-cmd` |
+| **3. Temporal-Difference & Tuning** | `@Abdullrahmanalkady-cmd` | `role:td` | Q-Learning, hyperparameter sweep, Variant 2 Failure Case #1, Report §§3–4 (TD) | `@Mostafa-abozead` |
+| **4. Policy Gradient & Stability** | `@Mostafa-abozead` | `role:pg` | Softmax REINFORCE w/ Baseline, variance ablation, Variant 3 Failure Case #2, Report §§3–4 (PG) | `@Omaral-Mukhtar` |
+| **5. Evaluation, 2D Renderer & Robustness Lead** | `@Omaral-Mukhtar` | `role:eval-viz` | Matplotlib 2D renderer/GIFs, unified 5-seed × 100-ep baseline & bonus runner, Report §§5–6 & slides | `@AbooSalh` |
+
+---
+
+## Verified Contribution Evidence Log
+
+| Date | Member | Issue / PR | Milestone | Task Summary | Concrete Evidence (Files / Artifacts) |
+| :--- | :--- | :--- | :---: | :--- | :--- |
+| 2026-12-08 | `@AbooSalh` | Day-0 Bootstrap | Day 0 | Initialized governance, CI hygiene + Python CI, `CODEOWNERS`, MDP contract, milestones, 15 issues & Project V2 | `.github/`, `docs/architecture.md`, `CONTRIBUTING.md`, `pyproject.toml` |
+| _TBD_ | `@AbooSalh` | `#1`, `#2`, `#3` | M1 | _Pending PR merge_ | _Links to merged PRs and modules_ |
+| _TBD_ | `@Omaral-Mukhtar` | `#4` | M1 | _Pending PR merge_ | _Links to merged PRs and modules_ |
+| _TBD_ | `@yomnaElmenawy` | `#5` | M2 | _Pending PR merge_ | _Links to merged PRs and modules_ |
+| _TBD_ | `@Abdullrahmanalkady-cmd` | `#6` | M2 | _Pending PR merge_ | _Links to merged PRs and modules_ |
+| _TBD_ | `@Mostafa-abozead` | `#7` | M2 | _Pending PR merge_ | _Links to merged PRs and modules_ |
+| _TBD_ | `@Omaral-Mukhtar` | `#8`, `#9` | M3 | _Pending PR merge_ | _Links to merged PRs and experiment outputs_ |
+| _TBD_ | `@yomnaElmenawy`, `@Abdullrahmanalkady-cmd`, `@Mostafa-abozead` | `#10` | M3 | _Pending PR merge_ | _Failure case traces & diagnostic write-ups_ |
+| _TBD_ | All 5 Members | `#11`–`#15` | M4 | _Pending PR merge_ | _Report PDF, figures, slides & Q&A notes_ |

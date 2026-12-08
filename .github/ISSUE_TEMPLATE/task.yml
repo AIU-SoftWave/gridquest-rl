@@ -1,0 +1,35 @@
+name: Project Task
+description: Track a feature, experiment, evaluation, or report deliverable
+labels: ["type:feature"]
+body:
+  - type: dropdown
+    id: role
+    attributes:
+      label: Responsible Role
+      options:
+        - "role:env (@AbooSalh)"
+        - "role:dp (@yomnaElmenawy)"
+        - "role:td (@Abdullrahmanalkady-cmd)"
+        - "role:pg (@Mostafa-abozead)"
+        - "role:eval-viz (@Omaral-Mukhtar)"
+    validations:
+      required: true
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective & Context
+      description: What does this task deliver and how does it align with docs/architecture.md?
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Concrete checklist required before the PR can be merged.
+      value: |
+        - [ ] Implementation follows `docs/architecture.md` contract
+        - [ ] Unit tests pass (`pytest`) and linter passes (`ruff check .`)
+        - [ ] PR reviewed by Circular Review Ring partner
+        - [ ] Contribution logged in `docs/CONTRIBUTION_LOG.md`
+    validations:
+      required: true
