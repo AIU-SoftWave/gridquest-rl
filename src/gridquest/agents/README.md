@@ -2,6 +2,8 @@
 
 This package defines the shared interface (`BaseAgent`), canonical seeding helpers, experiment configuration schema, and runtime validators used by all three RL agent families and the evaluation/robustness suite:
 
+> **New to Reinforcement Learning?** Read the beginner-friendly walkthrough in [`docs/explanations/02-base-agent-and-seeding.md`](../../../docs/explanations/02-base-agent-and-seeding.md) for a zero-prerequisites explanation of RL agents, policy matrices, reproducible train/eval seeding, and every helper in `base.py`.
+
 - **Dynamic Programming (Value Iteration)** — Issue `#5` (`@yomnaElmenawy`)
 - **Temporal-Difference (Q-Learning)** — Issue `#6` (`@Abdullrahmanalkady-cmd`)
 - **Policy Gradient (Tabular Softmax REINFORCE w/ Baseline)** — Issue `#7` (`@Mostafa-abozead`)
