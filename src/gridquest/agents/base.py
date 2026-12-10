@@ -87,13 +87,26 @@ class ExperimentConfig:
             raise ValueError("conditions must be non-empty.")
 
 
+def _is_real_number(value: Any) -> bool:
+    """Return True for Python/NumPy real numeric scalars, excluding booleans."""
+    return not isinstance(value, (bool, np.bool_)) and isinstance(value, (int, float, np.number))
+
+
 def validate_policy(
     policy: np.ndarray,
     n_states: int = N_STATES,
     n_actions: int = N_ACTIONS,
     atol: float = 1e-6,
+    states: Sequence[int] | None = None,
 ) -> None:
-    """Validate that ``policy`` is a valid ``(n_states, n_actions)`` probability table."""
+    """Validate that ``policy`` is a valid ``(n_states, n_actions)`` probability table.
+
+    By default, validates all ``n_states`` rows (288), including the 72
+    unreachable wall/terminal states (which agents should initialize to a valid
+    distribution such as uniform ``0.25`` or a one-hot action so the full
+    matrix remains row-stochastic). Pass ``states=env.non_terminal_states`` to
+    restrict row-sum checks to a specific subset of state indices.
+    """
     if not isinstance(policy, np.ndarray):
         raise TypeError(f"policy must be a numpy.ndarray, got {type(policy).__name__}.")
     expected_shape = (n_states, n_actions)
@@ -103,11 +116,14 @@ def validate_policy(
         raise ValueError("policy must not contain NaN or infinite values.")
     if np.any(policy < 0.0):
         raise ValueError("policy probabilities must be non-negative.")
-    row_sums = policy.sum(axis=1)
-    if not np.allclose(row_sums, 1.0, atol=atol):
+
+    rows = policy if states is None else policy[list(states)]
+    row_sums = rows.sum(axis=1)
+    if not np.allclose(row_sums, 1.0, rtol=0.0, atol=atol):
         max_err = float(np.max(np.abs(row_sums - 1.0)))
         raise ValueError(
-            f"Each row of policy must sum to 1.0 within atol={atol} (max error: {max_err:.3e})."
+            f"Each validated row of policy must sum to 1.0 within exact atol={atol} "
+            f"(max error: {max_err:.3e})."
         )
 
 
@@ -119,12 +135,7 @@ def validate_train_metrics(metrics: dict[str, Any]) -> None:
     if "train_time_sec" not in metrics:
         raise ValueError("metrics must contain 'train_time_sec'.")
     train_time = metrics["train_time_sec"]
-    if (
-        isinstance(train_time, bool)
-        or not isinstance(train_time, (int, float))
-        or not np.isfinite(train_time)
-        or train_time < 0.0
-    ):
+    if not _is_real_number(train_time) or not np.isfinite(train_time) or float(train_time) < 0.0:
         raise ValueError(
             f"'train_time_sec' must be a finite non-negative number, got {train_time!r}."
         )
@@ -132,10 +143,29 @@ def validate_train_metrics(metrics: dict[str, Any]) -> None:
     if "convergence_curve" not in metrics:
         raise ValueError("metrics must contain 'convergence_curve'.")
     curve = metrics["convergence_curve"]
+    if isinstance(curve, np.ndarray):
+        if curve.ndim != 1:
+            raise ValueError(
+                f"'convergence_curve' array must be 1D, got shape {curve.shape}."
+            )
+        if curve.size == 0:
+            raise ValueError("'convergence_curve' must be non-empty.")
+        if np.issubdtype(curve.dtype, np.bool_) or not np.issubdtype(curve.dtype, np.number):
+            raise ValueError(
+                f"'convergence_curve' array must have numeric dtype, got {curve.dtype}."
+            )
+        if not np.all(np.isfinite(curve)):
+            raise ValueError("'convergence_curve' must not contain NaN or infinite values.")
+        return
+
     if isinstance(curve, (str, bytes)) or not isinstance(curve, Sequence):
-        raise ValueError("'convergence_curve' must be a sequence of finite numbers.")
+        raise ValueError(
+            "'convergence_curve' must be a non-empty sequence or 1D numpy.ndarray of finite numbers."
+        )
+    if len(curve) == 0:
+        raise ValueError("'convergence_curve' must be non-empty.")
     for idx, val in enumerate(curve):
-        if isinstance(val, bool) or not isinstance(val, (int, float)) or not np.isfinite(val):
+        if not _is_real_number(val) or not np.isfinite(val):
             raise ValueError(
                 f"'convergence_curve[{idx}]' must be a finite number, got {val!r}."
             )
@@ -162,7 +192,16 @@ class BaseAgent(ABC):
         greedy: bool = True,
         rng: np.random.Generator | None = None,
     ) -> int:
-        """Select an action for ``state``. When ``greedy=True``, use the frozen evaluation policy."""
+        """Select an action in ``{0, 1, 2, 3}`` for ``state``.
+
+        Frozen evaluation contract (all 3 RL families, including stochastic
+        Policy Gradient agents):
+        - ``greedy=True``: deterministically pick the highest-probability /
+          highest-value action (``int(np.argmax(...))`` with deterministic
+          tie-breaking) so frozen evaluation is bit-for-bit reproducible.
+        - ``greedy=False``: sample stochastically (e.g., epsilon-greedy or
+          ``a ~ pi(.|s)``) using the provided ``rng``.
+        """
 
     @abstractmethod
     def get_policy(self) -> np.ndarray:

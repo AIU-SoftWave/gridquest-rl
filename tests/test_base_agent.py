@@ -170,9 +170,34 @@ def test_validate_policy_rejects_invalid_inputs() -> None:
     with pytest.raises(ValueError, match="sum to 1.0"):
         validate_policy(bad_sum)
 
+    # Exact atol enforcement: 5e-6 error must fail atol=1e-6 (rtol=0.0)
+    near_miss = valid.copy()
+    near_miss[0] = [0.25 + 5e-6, 0.25, 0.25, 0.25]
+    with pytest.raises(ValueError, match="exact atol"):
+        validate_policy(near_miss, atol=1e-6)
 
-def test_validate_train_metrics_rejects_invalid_inputs() -> None:
+    # Unreachable/terminal rows: default rejects zeroed rows, states=... restricts check
+    partial = valid.copy()
+    partial[287] = [0.0, 0.0, 0.0, 0.0]
+    with pytest.raises(ValueError, match="sum to 1.0"):
+        validate_policy(partial)
+    validate_policy(partial, states=range(287))
+
+
+def test_validate_train_metrics_accepts_numpy_and_rejects_invalid_inputs() -> None:
     validate_train_metrics({"train_time_sec": 0.5, "convergence_curve": [1.0, 2.0]})
+    validate_train_metrics(
+        {
+            "train_time_sec": np.float64(0.25),
+            "convergence_curve": [np.float32(-1.5), np.int64(3)],
+        }
+    )
+    validate_train_metrics(
+        {
+            "train_time_sec": np.int64(0),
+            "convergence_curve": np.array([-2.0, 4.5, 10.0], dtype=np.float64),
+        }
+    )
 
     with pytest.raises(TypeError):
         validate_train_metrics("not_a_dict")  # type: ignore[arg-type]
@@ -186,11 +211,28 @@ def test_validate_train_metrics_rejects_invalid_inputs() -> None:
     with pytest.raises(ValueError, match="train_time_sec"):
         validate_train_metrics({"train_time_sec": True, "convergence_curve": [1.0]})
 
+    with pytest.raises(ValueError, match="train_time_sec"):
+        validate_train_metrics({"train_time_sec": np.bool_(True), "convergence_curve": [1.0]})
+
     with pytest.raises(ValueError, match="convergence_curve"):
         validate_train_metrics({"train_time_sec": 1.0})
 
+    with pytest.raises(ValueError, match="non-empty"):
+        validate_train_metrics({"train_time_sec": 1.0, "convergence_curve": []})
+
+    with pytest.raises(ValueError, match="non-empty"):
+        validate_train_metrics({"train_time_sec": 1.0, "convergence_curve": np.array([])})
+
+    with pytest.raises(ValueError, match="1D"):
+        validate_train_metrics({"train_time_sec": 1.0, "convergence_curve": np.ones((2, 2))})
+
     with pytest.raises(ValueError, match="convergence_curve"):
         validate_train_metrics({"train_time_sec": 1.0, "convergence_curve": [1.0, float("nan")]})
+
+    with pytest.raises(ValueError, match="NaN"):
+        validate_train_metrics(
+            {"train_time_sec": 1.0, "convergence_curve": np.array([1.0, np.nan])}
+        )
 
 
 def test_experiment_config_defaults_immutability_and_validation() -> None:

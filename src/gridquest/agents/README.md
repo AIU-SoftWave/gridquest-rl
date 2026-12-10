@@ -28,8 +28,8 @@ Every agent must subclass `BaseAgent`, set a class attribute `name: str`, and im
 | Method | Signature | Contract |
 | :--- | :--- | :--- |
 | `train` | `train(self, env, seed, **kwargs) -> dict[str, Any]` | Trains on `env` using `seed`. Must return a dict with at least `'train_time_sec'` (`float >= 0`) and `'convergence_curve'` (`list[float]`). |
-| `select_action` | `select_action(self, state, greedy=True, rng=None) -> int` | Returns action `0..3`. When `greedy=True`, must use the frozen evaluation policy. |
-| `get_policy` | `get_policy(self) -> np.ndarray` | Returns a `(288, 4)` probability matrix $\pi(a \mid s)$ where every row is non-negative and sums to `1.0` (even for deterministic greedy agents, use one-hot rows). |
+| `select_action` | `select_action(self, state, greedy=True, rng=None) -> int` | Returns action `0..3`. When `greedy=True` (frozen evaluation across all 3 families, including stochastic REINFORCE), deterministically picks `argmax`; when `greedy=False`, samples using `rng`. |
+| `get_policy` | `get_policy(self) -> np.ndarray` | Returns a `(288, 4)` probability matrix $\pi(a \mid s)$ where all 288 rows (including the 72 unreachable wall/terminal states, e.g., uniform `0.25` or one-hot) are non-negative and sum to `1.0`. |
 | `save` | `save(self, path: Path) -> None` | Saves frozen learned parameters to a `.npz` file. Call `self._prepare_save_path(path)` first to validate the `.npz` suffix and auto-create parent directories. |
 | `load` | `load(self, path: Path) -> None` | Reloads frozen parameters from a `.npz` checkpoint bit-for-bit. |
 
@@ -51,8 +51,8 @@ Immutable config schema shared across training and evaluation scripts:
 
 ### 4. Contract Validators
 Use these in your unit tests and evaluation scripts to catch silent bugs early:
-- `validate_policy(policy)`: Checks `np.ndarray`, shape `(288, 4)`, no NaNs/Infs, non-negative, and every row sums to `1.0` within `1e-6`.
-- `validate_train_metrics(metrics)`: Checks `'train_time_sec'` is finite and `>= 0`, and `'convergence_curve'` is a sequence of finite numbers.
+- `validate_policy(policy, states=None)`: Checks `np.ndarray`, shape `(288, 4)`, no NaNs/Infs, non-negative, and every validated row sums to `1.0` within exact `atol=1e-6` (`rtol=0.0`). Validates all 288 rows by default (including the 72 unreachable states), or pass `states=env.non_terminal_states` to restrict row-sum checks.
+- `validate_train_metrics(metrics)`: Checks `'train_time_sec'` is a finite non-negative Python/NumPy number and `'convergence_curve'` is a **non-empty** sequence or 1D `np.ndarray` of finite Python/NumPy numbers.
 
 ---
 

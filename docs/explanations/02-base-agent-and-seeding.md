@@ -174,7 +174,7 @@ A **policy** $\pi(a \mid s)$ is a `288 × 4` table where row `s` gives the proba
   2. Its shape is `(288, 4)`.
   3. Every number is finite (`np.all(np.isfinite(policy))` — no `NaN` or `Inf`).
   4. No negative probabilities (`policy >= 0.0`).
-  5. Every row sums to `1.0` (`policy.sum(axis=1)` within tolerance `1e-6` to allow tiny floating-point rounding).
+- **5. Every validated row sums to `1.0` strictly within `atol=1e-6` (`rtol=0.0`)**: By default all `288` rows — including the `72` unreachable wall/terminal states (which agents should initialize to uniform `0.25` or a one-hot row) — are checked; callers can also pass `states=env.non_terminal_states` to restrict row-sum checks to active states.
 
 ```python
 def validate_train_metrics(metrics: dict[str, Any]) -> None:
@@ -209,8 +209,8 @@ def validate_train_metrics(metrics: dict[str, Any]) -> None:
 
 ### Plain-English Explanation of `validate_train_metrics`
 Every agent's `train()` method must return a dictionary containing at least:
-- `'train_time_sec'`: how many seconds training took (finite number `>= 0`, not a `bool`).
-- `'convergence_curve'`: a list/tuple of finite numbers showing learning progress over time (e.g., Bellman residuals for Value Iteration, or episode returns for Q-Learning and REINFORCE). Notice we reject `str` and `bytes` even though Python considers strings to be `Sequence`s!
+- `'train_time_sec'`: how many seconds training took (finite Python or NumPy numeric scalar `>= 0`, rejecting `bool`/`np.bool_`).
+- `'convergence_curve'`: a **non-empty** Python sequence or 1D `np.ndarray` of finite numeric values showing learning progress over time (e.g., Bellman residuals for Value Iteration, or episode returns for Q-Learning and REINFORCE). Notice we reject empty curves, 2D arrays, and `str`/`bytes`.
 
 ---
 
@@ -265,8 +265,8 @@ class BaseAgent(ABC):
 ### Plain-English Explanation
 - **`class BaseAgent(ABC):` + `@abstractmethod`**: Tells Python *"This is a blueprint, not a finished player."* Anyone who subclasses `BaseAgent` **must** implement all 5 methods (`train`, `select_action`, `get_policy`, `save`, `load`) or Python refuses to instantiate their class.
 - **`select_action(state, greedy=True, rng=None)`**:
-  - During **training**, an agent may explore randomly (`greedy=False`).
-  - During **evaluation**, we pass `greedy=True` so the agent uses its **frozen** best policy without changing any weights.
+  - During **training**, an agent may explore randomly (`greedy=False`, sampling with the provided `rng`).
+  - During **frozen evaluation**, we pass `greedy=True` so **all 3 RL families** (including stochastic REINFORCE) deterministically pick the `argmax` action for bit-for-bit reproducible evaluation.
 - **`save(path)` & `load(path)` + `_prepare_save_path(path)`**:
   - `.npz` is NumPy's built-in compressed file format for saving arrays (like a Q-table or policy matrix) to disk.
   - A super common bug is calling `np.savez("experiments/checkpoints/q_seed42.npz", ...)` when `experiments/checkpoints/` doesn't exist yet — which crashes! Calling `self._prepare_save_path(path)` automatically checks that the filename ends in `.npz` and runs `mkdir(parents=True, exist_ok=True)` to create any missing folders first.
