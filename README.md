@@ -22,7 +22,7 @@ Row 4: [#] [.] [#] [C3][.] [.]
 Row 5: [.] [.] [.] [.] [H3][G]
 ```
 
-* **Exact Finite State Space:** `(row, col, coin_mask)` with 28 walkable non-terminal cells and 3 collectible coins ($2^3 = 8$ bitmasks) $\implies$ **224 non-terminal states** (exact Value Iteration converges in `< 0.05 s`).
+* **Exact Finite State Space:** `(row, col, coin_mask)` with 27 walkable non-terminal cells and 3 collectible coins ($2^3 = 8$ bitmasks) $\implies$ **216 non-terminal states** (exact Value Iteration converges in `< 0.05 s`).
 * **Agents (From Scratch, Pure NumPy):**
   1. **Value Iteration** (Dynamic Programming)
   2. **Q-Learning** (Temporal-Difference Control)
