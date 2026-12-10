@@ -2,6 +2,8 @@
 
 This package implements the shared 6×6 Markov Decision Process (`GridQuestEnv`), exact transition table $P(s', r \mid s, a)$, bitmask state encoding, and all 4 evaluation presets specified in [`docs/architecture.md`](../../../docs/architecture.md).
 
+> **New to Reinforcement Learning?** Read the beginner-friendly walkthrough in [`docs/explanations/01-gridworld-mdp.md`](../../../docs/explanations/01-gridworld-mdp.md) for a zero-prerequisites explanation of MDPs, bitmask states, slip physics, and every function in this package.
+
 ---
 
 ## Files in This Folder
