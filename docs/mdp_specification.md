@@ -257,7 +257,7 @@ Collecting all 3 coins in minimum steps ($L = 18$) follows:
 
 - **Path Length:** $L = 18$ (strictly shortest valid path collecting all 3 coins without touching walls or hazards)
 - **Undiscounted Return (Board Maximum):** $R_{\text{total}} = 10.0 + 3 \times 3.0 - 0.2 \times 18 = \mathbf{15.40}$
-- **Exact Optimal Discounted Value ($\gamma = 0.99$):** $V^*_{0.99}(s_0) = \mathbf{13.570462}$ (strictly beats the 10-step 2-coin path, which scores $12.89$ at $\gamma = 0.99$)
+- **Exact Optimal Discounted Value ($\gamma = 0.99$):** $V^*_{0.99}(s_0) = \mathbf{13.570462}$ (strictly beats the 10-step 2-coin path, which scores $12.987554 \approx 12.99$ at $\gamma = 0.99$)
 - **Note on Coin Order:** Visiting `C2 → C3 → C1 → G` (`13.570462`) strictly beats `C2 → C1 → C3 → G` (`13.406796`, also $L=18$) under $\gamma = 0.99$ because `C3` is collected earlier (step 7 vs. step 15) and suffers less discounting!
 
 ### 5.3 Comparison with `variant_reward_shift` (`coin_reward = +0.2`)
