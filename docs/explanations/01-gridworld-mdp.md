@@ -199,7 +199,7 @@ ENV_PRESETS: dict[str, EnvConfig] = {
 class GridQuestEnv:
     def __init__(self, config: EnvConfig | None = None) -> None:
         self.config: EnvConfig = config if config is not None else ENV_PRESETS["baseline"]
-        self._rng: np.random.Generator = np.random.default_rng()
+        self._rng: np.random.Generator = np.random.default_rng(0)
         self._state: int | None = None
         self._steps: int = 0
         self._done: bool = False
@@ -318,7 +318,7 @@ This is the **heart of the entire file**. Given where you are and the **actual**
                 )
                 merged: dict[tuple[int, float, bool], float] = {}
                 for exec_action, prob in branches:
-                    if prob == 0.0:
+                    if prob <= 0.0:
                         continue
                     next_s, reward, terminated, *_ = self._resolve_deterministic_move(
                         row, col, mask, exec_action
@@ -342,7 +342,7 @@ Dynamic Programming (Value Iteration) needs the complete probability table $P(s'
   - Intended direction `a` with probability `1.0 - p_slip`
   - Left-perpendicular `(a - 1) % 4` with probability `p_slip / 2`
   - Right-perpendicular `(a + 1) % 4` with probability `p_slip / 2`
-- **`if prob == 0.0: continue`**: On `baseline` (`p_slip = 0.0`), the two slip branches have probability `0.0` and are skipped, leaving one clean `(1.0, next_s, reward, terminated)` entry.
+- **`if prob <= 0.0: continue`**: On `baseline` (`p_slip = 0.0`), the two slip branches have probability `0.0` and are skipped, leaving one clean `(1.0, next_s, reward, terminated)` entry.
 - **`merged[key] = merged.get(key, 0.0) + prob` (Wall-Bounce Merging)**: Imagine standing at corner `(0, 0)` on ice (`p_slip = 0.25`) and pressing `UP`. Both intended `UP` (`0.75`) and slipped `LEFT` (`0.125`) hit boundaries and leave you at `(0, 0)` with reward `-0.2`. Merging sums their probabilities into a single `0.875` entry (plus `0.125` for slipping `RIGHT` to `(0, 1)`), so every `P[s][a]` has unique outcomes summing strictly to `1.0`.
 
 ---
@@ -393,7 +393,7 @@ Dynamic Programming (Value Iteration) needs the complete probability table $P(s'
         row, col, mask = decode_state(self._state)
 
         p_slip = self.config.slip_prob
-        if p_slip == 0.0:
+        if p_slip <= 0.0:
             exec_action = action
         else:
             u = float(self._rng.random())

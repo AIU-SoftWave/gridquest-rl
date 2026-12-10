@@ -132,7 +132,7 @@ class GridQuestEnv:
 
     def __init__(self, config: EnvConfig | None = None) -> None:
         self.config: EnvConfig = config if config is not None else ENV_PRESETS["baseline"]
-        self._rng: np.random.Generator = np.random.default_rng()
+        self._rng: np.random.Generator = np.random.default_rng(0)
         self._state: int | None = None
         self._steps: int = 0
         self._done: bool = False
@@ -231,7 +231,7 @@ class GridQuestEnv:
                 )
                 merged: dict[tuple[int, float, bool], float] = {}
                 for exec_action, prob in branches:
-                    if prob == 0.0:
+                    if prob <= 0.0:
                         continue
                     next_s, reward, terminated, *_ = self._resolve_deterministic_move(
                         row, col, mask, exec_action
@@ -295,7 +295,7 @@ class GridQuestEnv:
         row, col, mask = decode_state(self._state)
 
         p_slip = self.config.slip_prob
-        if p_slip == 0.0:
+        if p_slip <= 0.0:
             exec_action = action
         else:
             u = float(self._rng.random())
