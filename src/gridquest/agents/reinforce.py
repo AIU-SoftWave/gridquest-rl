@@ -13,8 +13,9 @@ NumPy.
 
 from __future__ import annotations
 
+import math
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -133,6 +134,24 @@ class ReinforceAgent(BaseAgent):
         shifted = values - np.max(values, axis=-1, keepdims=True)
         exp_values = np.exp(shifted)
         return exp_values / np.sum(exp_values, axis=-1, keepdims=True)
+
+    @staticmethod
+    def _sample_action(probs: np.ndarray, random: Callable[[], float]) -> int:
+        """Sample one action with an explicit inverse-CDF draw.
+
+        Using the project's generator for exactly one uniform draw keeps the
+        categorical probabilities explicit instead of relying on NumPy's
+        weighted ``choice`` implementation.
+        """
+        weights = [float(probability) for probability in probs]
+        draw = float(random()) * math.fsum(weights)
+        cumulative: list[float] = []
+        for action, weight in enumerate(weights):
+            cumulative.append(weight)
+            if draw < math.fsum(cumulative):
+                return action
+        # Rounding at the final cumulative boundary assigns the residual to the last action.
+        return len(weights) - 1
 
     @staticmethod
     def _entropy(probs: np.ndarray) -> float:
@@ -311,7 +330,7 @@ class ReinforceAgent(BaseAgent):
         done = False
         while not done:
             probs = self._softmax(self.theta[state])
-            action = int(rng.choice(N_ACTIONS, p=probs))
+            action = self._sample_action(probs, rng.random)
 
             states.append(int(state))
             actions.append(action)
@@ -443,7 +462,7 @@ class ReinforceAgent(BaseAgent):
 
         generator = rng if rng is not None else make_rng()
         probs = self._softmax(self.theta[state_idx])
-        return int(generator.choice(N_ACTIONS, p=probs))
+        return self._sample_action(probs, generator.random)
 
     def get_policy(self) -> np.ndarray:
         """Return the full ``(N_STATES, N_ACTIONS)`` softmax policy."""

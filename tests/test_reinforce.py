@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import platform
 from pathlib import Path
 from typing import Any
 
@@ -112,7 +114,7 @@ def test_default_gamma_matches_experiment_config() -> None:
 def test_default_baseline_meets_held_out_greedy_success_target(seed: int) -> None:
     agent = ReinforceAgent()
     env = _baseline_env()
-    agent.train(env, seed=seed)
+    metrics = agent.train(env, seed=seed)
     theta_before_evaluation = agent.theta.copy()
     baseline_before_evaluation = agent.baseline.copy()
 
@@ -127,7 +129,14 @@ def test_default_baseline_meets_held_out_greedy_success_target(seed: int) -> Non
             state, _, terminated, truncated, info = env.step(action)
         successes += int(bool(info["success"]))
 
-    assert successes >= 95
+    if successes < 95:
+        theta_digest = hashlib.sha256(agent.theta.tobytes()).hexdigest()
+        pytest.fail(
+            f"seed={seed}: {successes}/{EVAL_EPISODES_PER_SEED} held-out successes; "
+            f"tail_train_mean={np.mean(metrics['episode_returns'][-100:]):.6f}; "
+            f"theta_sha256={theta_digest}; numpy={np.__version__}; "
+            f"platform={platform.platform()}"
+        )
     assert np.array_equal(agent.theta, theta_before_evaluation)
     assert np.array_equal(agent.baseline, baseline_before_evaluation)
 
@@ -173,6 +182,34 @@ def test_greedy_and_stochastic_action_selection() -> None:
         agent.select_action(-1)
     with pytest.raises(ValueError):
         agent.select_action(N_STATES)
+
+
+def test_inverse_cdf_sampler_selects_cdf_intervals_and_boundaries() -> None:
+    agent = ReinforceAgent()
+    probs = np.array([0.1, 0.2, 0.3, 0.4], dtype=np.float64)
+    draws = iter([0.0, 0.099, 0.1, 0.299, 0.30000000000000004, 0.599, 0.6, 0.999])
+
+    def next_draw() -> float:
+        return next(draws)
+
+    actions = [agent._sample_action(probs, next_draw) for _ in range(8)]
+
+    assert actions == [0, 0, 1, 1, 2, 2, 3, 3]
+
+
+def test_inverse_cdf_sampler_never_selects_zero_probability_actions() -> None:
+    agent = ReinforceAgent()
+    probs = np.array([0.0, 0.5, 0.0, 0.5], dtype=np.float64)
+    draws = iter([0.0, 0.49999999999999994, 0.5, 0.75, 0.9999999999999999])
+
+    def next_draw() -> float:
+        return next(draws)
+
+    actions = [agent._sample_action(probs, next_draw) for _ in range(5)]
+
+    assert actions == [1, 1, 3, 3, 3]
+    assert 0 not in actions
+    assert 2 not in actions
 
 
 # ---------------------------------------------------------------------------
