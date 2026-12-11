@@ -5,13 +5,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from gridquest.agents import QLearningAgent
 from gridquest.agents.base import (
     N_ACTIONS,
     N_STATES,
+    make_rng,
     validate_policy,
     validate_train_metrics,
 )
-from gridquest.agents.q_learning import QLearningAgent
 from gridquest.env.gridworld import ENV_PRESETS, GridQuestEnv
 
 
@@ -44,22 +45,58 @@ def test_q_learning_single_update_matches_bellman_td() -> None:
     assert np.isclose(agent.q_table[1, 0], 5.0)
 
 
-def test_q_learning_converges_on_baseline() -> None:
+def test_q_learning_is_model_free_never_calls_transition_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     env = GridQuestEnv(ENV_PRESETS["baseline"])
-    agent = QLearningAgent(alpha=0.2, gamma=0.95, epsilon_decay=0.995, n_episodes=2000)
+
+    def _forbid_transition_model(*args: object, **kwargs: object) -> None:
+        raise AssertionError("Model-free QLearningAgent must not call get_transition_model().")
+
+    monkeypatch.setattr(env, "get_transition_model", _forbid_transition_model)
+
+    agent = QLearningAgent(n_episodes=50)
+    metrics = agent.train(env, seed=42)
+    validate_train_metrics(metrics)
+
+
+def test_q_learning_converges_to_exact_optimum_on_baseline() -> None:
+    env = GridQuestEnv(ENV_PRESETS["baseline"])
+    agent = QLearningAgent(alpha=0.2, gamma=0.95, epsilon_decay=0.995, n_episodes=2500)
     metrics = agent.train(env, seed=42)
 
     validate_train_metrics(metrics)
     policy = agent.get_policy()
     validate_policy(policy, n_states=N_STATES, n_actions=N_ACTIONS)
 
-    assert len(metrics["episode_returns"]) == 2000
-    assert len(metrics["td_errors"]) == 2000
+    assert len(metrics["episode_returns"]) == 2500
+    assert len(metrics["td_errors"]) == 2500
     assert np.all(np.isfinite(metrics["td_errors"]))
 
     greedy_return, success = _run_greedy_episode(env, agent, seed=0)
     assert success is True
-    assert greedy_return > 10.0
+    assert np.isclose(greedy_return, 14.0)
+
+
+def test_q_learning_tie_breaking_random_vs_greedy() -> None:
+    agent = QLearningAgent(epsilon_start=0.0, epsilon_end=0.0)
+    agent.q_table[0] = np.array([1.0, 1.0, 1.0, 1.0], dtype=np.float64)
+
+    rng = make_rng(123)
+    train_actions = {agent.select_action(0, greedy=False, rng=rng) for _ in range(40)}
+    assert len(train_actions) > 1
+
+    greedy_actions = [agent.select_action(0, greedy=True) for _ in range(10)]
+    assert greedy_actions == [0] * 10
+
+
+def test_q_learning_train_validates_override_kwargs() -> None:
+    env = GridQuestEnv(ENV_PRESETS["baseline"])
+    agent = QLearningAgent()
+    with pytest.raises(ValueError, match="alpha"):
+        agent.train(env, seed=42, alpha=0.0)
+    with pytest.raises(ValueError, match="n_episodes"):
+        agent.train(env, seed=42, n_episodes=0)
 
 
 def test_q_learning_greedy_evaluation_is_deterministic() -> None:

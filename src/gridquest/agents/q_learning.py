@@ -13,6 +13,26 @@ from gridquest.env.gridworld import GridQuestEnv
 class QLearningAgent(BaseAgent):
     name: str = "q_learning"
 
+    @staticmethod
+    def _validate_hyperparams(
+        alpha: float,
+        gamma: float,
+        epsilon_start: float,
+        epsilon_end: float,
+        epsilon_decay: float,
+        n_episodes: int,
+    ) -> None:
+        if not (0.0 < alpha <= 1.0):
+            raise ValueError(f"alpha must be in (0.0, 1.0], got {alpha}.")
+        if not (0.0 < gamma <= 1.0):
+            raise ValueError(f"gamma must be in (0.0, 1.0], got {gamma}.")
+        if not (0.0 <= epsilon_end <= epsilon_start <= 1.0):
+            raise ValueError("Expected 0.0 <= epsilon_end <= epsilon_start <= 1.0.")
+        if not (0.0 < epsilon_decay <= 1.0):
+            raise ValueError(f"epsilon_decay must be in (0.0, 1.0], got {epsilon_decay}.")
+        if n_episodes <= 0:
+            raise ValueError(f"n_episodes must be positive, got {n_episodes}.")
+
     def __init__(
         self,
         n_states: int = N_STATES,
@@ -26,16 +46,14 @@ class QLearningAgent(BaseAgent):
     ) -> None:
         if n_states <= 0 or n_actions <= 0:
             raise ValueError("n_states and n_actions must be positive.")
-        if not (0.0 < alpha <= 1.0):
-            raise ValueError(f"alpha must be in (0.0, 1.0], got {alpha}.")
-        if not (0.0 < gamma <= 1.0):
-            raise ValueError(f"gamma must be in (0.0, 1.0], got {gamma}.")
-        if not (0.0 <= epsilon_end <= epsilon_start <= 1.0):
-            raise ValueError("Expected 0.0 <= epsilon_end <= epsilon_start <= 1.0.")
-        if not (0.0 < epsilon_decay <= 1.0):
-            raise ValueError(f"epsilon_decay must be in (0.0, 1.0], got {epsilon_decay}.")
-        if n_episodes <= 0:
-            raise ValueError(f"n_episodes must be positive, got {n_episodes}.")
+        self._validate_hyperparams(
+            alpha=alpha,
+            gamma=gamma,
+            epsilon_start=epsilon_start,
+            epsilon_end=epsilon_end,
+            epsilon_decay=epsilon_decay,
+            n_episodes=n_episodes,
+        )
 
         self.n_states = n_states
         self.n_actions = n_actions
@@ -57,12 +75,15 @@ class QLearningAgent(BaseAgent):
     ) -> int:
         if not (0 <= state < self.n_states):
             raise ValueError(f"state must be in [0, {self.n_states - 1}], got {state}.")
+        q = self.q_table[state]
         if greedy:
-            return int(np.argmax(self.q_table[state]))
+            return int(np.argmax(q))
         gen = rng if rng is not None else self._rng
         if float(gen.random()) < self.epsilon:
             return int(gen.integers(0, self.n_actions))
-        return int(np.argmax(self.q_table[state]))
+        max_q = float(q.max())
+        candidates = np.flatnonzero(np.isclose(q, max_q))
+        return int(gen.choice(candidates))
 
     def update(
         self,
@@ -86,6 +107,16 @@ class QLearningAgent(BaseAgent):
         epsilon_end = float(kwargs.get("epsilon_end", self.epsilon_end))
         epsilon_decay = float(kwargs.get("epsilon_decay", self.epsilon_decay))
 
+        self._validate_hyperparams(
+            alpha=alpha,
+            gamma=gamma,
+            epsilon_start=epsilon_start,
+            epsilon_end=epsilon_end,
+            epsilon_decay=epsilon_decay,
+            n_episodes=n_episodes,
+        )
+
+        self.n_episodes = n_episodes
         self.alpha = alpha
         self.gamma = gamma
         self.epsilon_start = epsilon_start
