@@ -24,7 +24,7 @@ This log records each team member's concrete deliverables and verifiable GitHub 
 | :--- | :--- | :--- | :---: | :--- | :--- |
 | 2026-12-08 | `@AbooSalh` | Day-0 Bootstrap | Day 0 | Initialized governance, CI hygiene + Python CI, `CODEOWNERS`, MDP contract, milestones, 15 issues & Project V2 | `.github/`, `docs/architecture.md`, `CONTRIBUTING.md`, `pyproject.toml` |
 | _TBD_ | `@AbooSalh` | `#1`, `#2`, `#3` | M1 | _Pending PR merge_ | _Links to merged PRs and modules_ |
-| _TBD_ | `@Omaral-Mukhtar` | `#4` | M1 | _Pending PR merge_ | _Links to merged PRs and modules_ |
+| 2026-12-10 | `@Omaral-Mukhtar` | `#4` | M1 | Implemented headless-safe 2D Matplotlib GridQuest renderer, trajectory rollout recorder, animated `.gif` exporter (`PillowWriter`), unit tests, and walkthrough doc | `src/gridquest/viz/renderer.py`, `src/gridquest/viz/__init__.py`, `tests/test_renderer.py`, `docs/explanations/04-matplotlib-renderer.md` |
 | _TBD_ | `@yomnaElmenawy` | `#5` | M2 | _Pending PR merge_ | _Links to merged PRs and modules_ |
 | _TBD_ | `@Abdullrahmanalkady-cmd` | `#6` | M2 | _Pending PR merge_ | _Links to merged PRs and modules_ |
 | _TBD_ | `@Mostafa-abozead` | `#7` | M2 | _Pending PR merge_ | _Links to merged PRs and modules_ |
