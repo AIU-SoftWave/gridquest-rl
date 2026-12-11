@@ -8,9 +8,33 @@ All three RL agent families operate on the 6×6 `GridQuestEnv` discrete MDP with
 
 ### 3.1 Dynamic Programming — Value Iteration (DP)
 
-> **Owner:** `@yomnaElmenawy` (`role:dp`) — *To be completed in DP report PR.*
+**Algorithm Overview.** Value Iteration is a **model-based** dynamic programming method. Unlike the TD and PG agents, it never interacts with the environment through episodes: it plans directly with the exact transition dynamics $P(s', r \mid s, a)$ and computes the optimal state-value function $V^*(s)$ for every state at once. Because it has full knowledge of the MDP, it serves as the **optimal reference (upper bound)** against which the model-free agents are compared.
 
-<!-- Bellman optimality backup equation, convergence threshold theta, and model-based assumptions -->
+**Model-Based Assumption.** The agent reads the complete model from `env.get_transition_model()`, a mapping
+
+$$P[s][a] = \big[(p_i,\; s'_i,\; r_i,\; d_i)\big]_i,$$
+
+where each tuple gives the probability $p_i$ of landing in $s'_i$ with reward $r_i$ and termination flag $d_i \in \{0, 1\}$. The mapping is defined only over the 216 reachable non-terminal states. Goal and hazard states appear only as successors, and wall cells never appear at all. Their values are fixed at $V(s) = 0$. In the deterministic `baseline` preset every action has a single outcome with $p = 1$. Under `variant_slip_shift`, an action has up to three outcomes (intended direction with $0.75$, each perpendicular direction with $0.125$).
+
+**Bellman Optimality Backup.** Starting from $V_0(s) = 0$, each sweep $k$ applies the Bellman optimality operator to every non-terminal state:
+
+$$V_{k+1}(s) = \max_{a \in \mathcal{A}} \sum_{i} p_i \Big[ r_i + \gamma \,(1 - d_i)\, V_k(s'_i) \Big].$$
+
+The $(1 - d_i)$ factor removes the bootstrap term on true termination (goal or hazard), matching the terminal handling of the TD update in Section 3.2. Updates are **synchronous**: all states in sweep $k+1$ read the frozen copy $V_k$, so the result does not depend on state ordering.
+
+**Convergence Criterion.** After each sweep we record the Bellman residual (sup-norm change)
+
+$$\Delta_k = \max_{s \in \mathcal{S}} \big| V_{k+1}(s) - V_k(s) \big|,$$
+
+and stop once $\Delta_k < \theta$ with $\theta = 10^{-8}$, or after a safety cap of $10{,}000$ sweeps (reported as `converged = False`). For $\gamma < 1$ the Bellman optimality operator is a $\gamma$-contraction in the sup-norm, so $V_k \to V^*$ geometrically from any initialization. The sequence $(\Delta_k)$ is returned as the `convergence_curve` metric and plotted on a log scale.
+
+**Policy Extraction.** From the converged values we compute the action values and a deterministic greedy policy:
+
+$$Q(s, a) = \sum_{i} p_i \Big[ r_i + \gamma \,(1 - d_i)\, V(s'_i) \Big], \qquad \pi(a \mid s) = \mathbb{1}\Big[a = \arg\max_{a'} Q(s, a')\Big].$$
+
+Ties are broken deterministically toward the lowest action index (`np.argmax`). Non-terminal rows of the `(288, 4)` policy are one-hot. Terminal and wall rows, which are never acted in, are kept uniform ($0.25$ each) so that every row satisfies the row-stochastic `get_policy()` contract. Because planning involves no sampling, the `seed` argument to `train()` has no effect and all training seeds yield bit-identical $V$ and $\pi$.
+
+**Verification Against the Analytical Optimum.** On `baseline` with $\gamma = 0.99$, Value Iteration reaches $\Delta_k = 0$ after **20 sweeps** (about $0.02$ s). It recovers $V^*(s_0) = 13.570462$ at the start state $s_0 = (0, 0, \text{coin\_mask}=0)$, exactly the hand-derived optimum in `docs/mdp_specification.md` §5.2. The greedy rollout follows the 18-step route `C2 → C3 → C1 → G`, collecting all three coins for an undiscounted return of $15.40$. As a cross-check, rerunning at $\gamma = 0.95$ reproduces the §5.1 optimum $V^*(s_0) = 9.610218$ (10-step, two-coin route), confirming that the choice of $\gamma$ changes the optimal policy itself. Both values are enforced in `tests/test_value_iteration.py`.
 
 ---
 
@@ -61,6 +85,8 @@ To guarantee fair comparison and interchangeable evaluation across DP, TD, and P
 | `get_policy()` | Returns a validated `(288, 4)` row-stochastic NumPy array representing $\pi(a \mid s)$ across all 288 states (including unreachable wall/terminal rows). |
 | `save(path)` / `load(path)` | Persists and restores frozen parameters to `.npz` checkpoints with exact bit-for-bit greedy action parity. |
 
+For **Value Iteration** (`src/gridquest/agents/value_iteration.py`), `ValueIterationAgent` is implemented in pure NumPy and plans over the exact transition model, storing the `(288,)` value table `V`, the `(288, 4)` action-value table `Q`, the one-hot policy, and $\gamma$ in `.npz` checkpoints.
+
 For **Q-Learning** (`src/gridquest/agents/q_learning.py`), `QLearningAgent` is implemented in pure NumPy with zero external RL libraries, storing the `(288, 4)` `q_table` alongside hyperparameters in `.npz` checkpoints.
 
 ### 4.2 Seeding & Anti-Leakage Protocol
@@ -90,8 +116,8 @@ We performed a baseline-only grid search (`experiments/sweep_td.py`) over learni
 
 | Parameter | DP (Value Iteration) | TD (Q-Learning) | PG (Softmax REINFORCE) |
 | :--- | :---: | :---: | :---: |
-| Discount factor ($\gamma$) | *TBD (`@yomnaElmenawy`)* | `0.95` | *TBD (`@Mostafa-abozead`)* |
+| Discount factor ($\gamma$) | `0.99` | `0.95` | *TBD (`@Mostafa-abozead`)* |
 | Learning rate ($\alpha$) | N/A | `0.20` | *TBD (`@Mostafa-abozead`)* |
 | Exploration schedule | N/A (Model-based) | $\epsilon$: `1.0` $\to$ `0.05`, decay `0.995`/ep | Softmax $\pi_\theta(a \mid s)$ |
-| Training budget | *TBD (`@yomnaElmenawy`)* | `2,500` episodes / seed | *TBD (`@Mostafa-abozead`)* |
+| Training budget | Sweeps until $\Delta_k < 10^{-8}$ (20 on `baseline`; cap `10,000`) | `2,500` episodes / seed | *TBD (`@Mostafa-abozead`)* |
 | Training seeds | Deterministic | `(42, 101, 202, 303, 404)` | `(42, 101, 202, 303, 404)` |

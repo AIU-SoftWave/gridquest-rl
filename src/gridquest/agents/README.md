@@ -17,6 +17,7 @@ This package defines the shared interface (`BaseAgent`), canonical seeding helpe
 | :--- | :--- |
 | `__init__.py` | Public exports so callers can import directly from `gridquest.agents`. |
 | `base.py` | `BaseAgent` ABC, `ExperimentConfig`, canonical seed constants/helpers, and contract validators. |
+| `value_iteration.py` | `ValueIterationAgent`: Dynamic Programming planner on the exact transition model (Issue `#5`). See [`docs/explanations/05-value-iteration.md`](../../../docs/explanations/05-value-iteration.md). |
 
 ---
 
