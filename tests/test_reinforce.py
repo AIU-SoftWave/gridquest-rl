@@ -150,6 +150,192 @@ def test_discounted_returns_are_computed_backwards() -> None:
     assert np.allclose(returns, [1.0 + 0.5 * 2.0 + 0.25 * 3.0, 2.0 + 0.5 * 3.0, 3.0])
 
 
+def test_policy_gradient_applies_gamma_power_to_each_timestep() -> None:
+    agent = ReinforceAgent(gamma=0.5)
+    states = [0, 1, 2]
+    actions = [0, 1, 2]
+    returns = np.array([1.0, 2.0, 3.0])
+
+    grad_theta = agent._episode_gradients(
+        states,
+        actions,
+        returns,
+        gamma=0.5,
+        lr_baseline=0.1,
+        entropy_coef=0.0,
+        use_baseline=False,
+    )
+
+    # theta starts at zero, so every policy row is uniform 0.25.
+    score_0 = np.full(N_ACTIONS, -0.25)
+    score_0[0] += 1.0
+    score_1 = np.full(N_ACTIONS, -0.25)
+    score_1[1] += 1.0
+    score_2 = np.full(N_ACTIONS, -0.25)
+    score_2[2] += 1.0
+
+    expected = np.zeros_like(agent.theta)
+    expected[0] = (0.5**0) * returns[0] * score_0
+    expected[1] = (0.5**1) * returns[1] * score_1
+    expected[2] = (0.5**2) * returns[2] * score_2
+
+    assert np.allclose(grad_theta, expected)
+    # Baseline updates are disabled, so the table must remain untouched.
+    assert np.array_equal(agent.baseline, np.zeros(N_STATES))
+
+
+def test_repeated_state_visits_accumulate_without_rescaling() -> None:
+    agent = ReinforceAgent()
+    states = [0, 0]
+    actions = [0, 1]
+    returns = np.array([1.0, 2.0])
+
+    grad_theta = agent._episode_gradients(
+        states,
+        actions,
+        returns,
+        gamma=1.0,
+        lr_baseline=0.1,
+        entropy_coef=0.0,
+        use_baseline=False,
+    )
+
+    score_0 = np.full(N_ACTIONS, -0.25)
+    score_0[0] += 1.0
+    score_1 = np.full(N_ACTIONS, -0.25)
+    score_1[1] += 1.0
+    expected_row = 1.0 * returns[0] * score_0 + 1.0 * returns[1] * score_1
+
+    assert np.allclose(grad_theta[0], expected_row)
+    assert np.allclose(grad_theta[0], [0.25, 1.25, -0.75, -0.75])
+    assert not np.any(grad_theta[1:])
+
+
+def test_entropy_coef_schedule_is_linear_and_endpoint_inclusive() -> None:
+    coefs = [ReinforceAgent._entropy_coef_at(i, 5, 0.03, 0.001) for i in range(5)]
+    assert np.allclose(coefs, [0.03, 0.02275, 0.0155, 0.00825, 0.001])
+
+
+def test_entropy_coef_schedule_is_constant_when_disabled() -> None:
+    assert all(
+        ReinforceAgent._entropy_coef_at(i, 10, 0.01, None) == 0.01 for i in range(10)
+    )
+    assert all(
+        ReinforceAgent._entropy_coef_at(i, 10, 0.01, 0.01) == 0.01 for i in range(10)
+    )
+    # A one-episode run cannot interpolate, so it starts at the initial value.
+    assert ReinforceAgent._entropy_coef_at(0, 1, 0.03, 0.001) == 0.03
+
+
+def test_entropy_coef_end_must_be_non_negative() -> None:
+    with pytest.raises(ValueError, match="entropy_coef_end"):
+        ReinforceAgent(entropy_coef_end=-0.1)
+
+
+def test_training_anneals_entropy_coefficient_per_episode() -> None:
+    class _RecordingAgent(ReinforceAgent):
+        def __init__(self) -> None:
+            super().__init__(entropy_coef=0.03, entropy_coef_end=0.001, n_episodes=5)
+            self.recorded_coefs: list[float] = []
+
+        def _episode_gradients(self, *args: Any, **kwargs: Any) -> np.ndarray:
+            self.recorded_coefs.append(float(kwargs["entropy_coef"]))
+            return super()._episode_gradients(*args, **kwargs)
+
+    agent = _RecordingAgent()
+    agent.train(_baseline_env(), seed=42)
+
+    expected = [ReinforceAgent._entropy_coef_at(i, 5, 0.03, 0.001) for i in range(5)]
+    assert np.allclose(agent.recorded_coefs, expected)
+    assert np.isclose(agent.recorded_coefs[0], 0.03)
+    assert np.isclose(agent.recorded_coefs[-1], 0.001)
+
+
+def test_episode_gradients_include_entropy_regularization() -> None:
+    agent = ReinforceAgent()
+    agent.theta[0] = [1.0, 0.0, -0.5, 0.25]
+    probs = agent._softmax(agent.theta[0])
+    entropy = agent._entropy(probs)
+
+    grad_theta = agent._episode_gradients(
+        [0],
+        [0],
+        np.array([0.0]),
+        gamma=1.0,
+        lr_baseline=0.1,
+        entropy_coef=1.0,
+        use_baseline=False,
+    )
+
+    expected = -probs * (np.log(probs) + entropy)
+    assert np.allclose(grad_theta[0], expected)
+
+
+def test_episode_gradients_use_baseline_advantage() -> None:
+    agent = ReinforceAgent(lr_baseline=0.5)
+    agent.baseline[0] = 0.5
+
+    grad_theta = agent._episode_gradients(
+        [0],
+        [0],
+        np.array([2.0]),
+        gamma=1.0,
+        lr_baseline=0.5,
+        entropy_coef=0.0,
+        use_baseline=True,
+    )
+
+    score_0 = np.full(N_ACTIONS, -0.25)
+    score_0[0] += 1.0
+    assert np.allclose(grad_theta[0], (2.0 - 0.5) * score_0)
+    # The advantage above used the old value; the baseline now moves online.
+    assert agent.baseline[0] == pytest.approx(0.5 + 0.5 * (2.0 - 0.5))
+    assert agent.baseline[1:].sum() == pytest.approx(0.0)
+
+
+def test_online_baseline_repeated_visits_apply_sequential_updates() -> None:
+    agent = ReinforceAgent(lr_baseline=0.5)
+    agent._episode_gradients(
+        [0, 0],
+        [0, 1],
+        np.array([1.0, 2.0]),
+        gamma=1.0,
+        lr_baseline=0.5,
+        entropy_coef=0.0,
+        use_baseline=True,
+    )
+
+    # Visit 1: b = 0 + 0.5 * (1 - 0) = 0.5
+    # Visit 2: b = 0.5 + 0.5 * (2 - 0.5) = 1.25 (not a batch mean of 0.75)
+    assert agent.baseline[0] == pytest.approx(1.25)
+
+
+def test_online_baseline_later_advantage_uses_updated_value() -> None:
+    agent = ReinforceAgent(lr_baseline=0.5)
+    grad_theta = agent._episode_gradients(
+        [0, 0],
+        [0, 1],
+        np.array([1.0, 2.0]),
+        gamma=1.0,
+        lr_baseline=0.5,
+        entropy_coef=0.0,
+        use_baseline=True,
+    )
+
+    score_0 = np.full(N_ACTIONS, -0.25)
+    score_0[0] += 1.0
+    score_1 = np.full(N_ACTIONS, -0.25)
+    score_1[1] += 1.0
+
+    # t=1 must use b=0.5 from the first visit, not the initial b=0.
+    expected = 1.0 * (1.0 - 0.0) * score_0 + 1.0 * (2.0 - 0.5) * score_1
+    stale = 1.0 * (1.0 - 0.0) * score_0 + 1.0 * (2.0 - 0.0) * score_1
+
+    assert np.allclose(grad_theta[0], expected)
+    assert not np.allclose(grad_theta[0], stale)
+    assert agent.baseline[0] == pytest.approx(1.25)
+
+
 def test_baseline_enabled_and_disabled_behavior() -> None:
     returns = np.array([1.0, 2.0, 3.0])
     states = [0, 1, 2]
@@ -275,7 +461,18 @@ def test_save_and_load_roundtrip(tmp_path: Path) -> None:
     assert loaded.lr_baseline == agent.lr_baseline
     assert loaded.gamma == agent.gamma
     assert loaded.entropy_coef == agent.entropy_coef
+    assert loaded.entropy_coef_end == agent.entropy_coef_end
     assert loaded.n_episodes == agent.n_episodes
+
+
+def test_save_load_preserves_disabled_entropy_schedule(tmp_path: Path) -> None:
+    agent = ReinforceAgent(entropy_coef_end=None, n_episodes=3)
+    checkpoint = tmp_path / "constant_entropy.npz"
+    agent.save(checkpoint)
+
+    loaded = ReinforceAgent()
+    loaded.load(checkpoint)
+    assert loaded.entropy_coef_end is None
 
 
 def test_save_rejects_non_npz_path(tmp_path: Path) -> None:

@@ -5,7 +5,10 @@ logit table ``theta`` and optionally learns a tabular state-value baseline
 ``V(s)``.  Complete Monte Carlo episodes are collected with the current policy;
 discounted returns are computed backwards, and the resulting policy-gradient
 (plus entropy-regularization) terms are accumulated before a single update per
-episode.  All math is implemented directly with NumPy.
+episode. The entropy coefficient anneals linearly from a high initial value to
+a small final value over training, leaving the Issue #7 policy-gradient and
+online-baseline equations unchanged. All math is implemented directly with
+NumPy.
 """
 
 from __future__ import annotations
@@ -33,10 +36,6 @@ if TYPE_CHECKING:
 _LOGIT_CLIP: float = 20.0
 # Floor used only for logarithms of (possibly underflowed) probabilities.
 _LOG_EPS: float = 1e-12
-# Cap repeated-visit gradient amplification within a single episode. Without a
-# cap, a state visited k times receives an effective policy step of k * lr and
-# long looping episodes can lock the greedy policy into an oscillating loop.
-_MAX_STATE_REPEAT_MULTIPLIER: float = 2.0
 
 
 class ReinforceAgent(BaseAgent):
@@ -52,12 +51,21 @@ class ReinforceAgent(BaseAgent):
         Discount factor used by REINFORCE (kept local; the shared project
         default in :class:`~gridquest.agents.base.ExperimentConfig` is unchanged).
     entropy_coef:
-        Strength of the entropy bonus that discourages premature collapse.
+        Initial (and, when ``entropy_coef_end`` is ``None``, constant) strength
+        of the entropy bonus that discourages premature collapse.
+    entropy_coef_end:
+        If set, the entropy coefficient anneals linearly from ``entropy_coef``
+        at episode 0 to ``entropy_coef_end`` at the final training episode.
+        Annealing keeps exploration alive early and lets the policy commit late;
+        ``None`` disables the schedule and uses a constant coefficient.
     use_baseline:
         If ``True``, use ``G_t - V(s_t)`` as the policy-gradient advantage;
         otherwise use the raw Monte Carlo return ``G_t``.
     n_episodes:
-        Default number of training episodes.
+        Default number of training episodes. Sparse-reward REINFORCE needs a
+        long on-policy exploration window: 10,000 episodes let the annealed
+        coefficient decay fully only after goal-reaching trajectories have
+        been discovered, instead of locking in a short policy cycle.
     """
 
     name = "reinforce"
@@ -67,9 +75,10 @@ class ReinforceAgent(BaseAgent):
         lr_policy: float = 0.05,
         lr_baseline: float = 0.10,
         gamma: float = 0.95,
-        entropy_coef: float = 0.01,
+        entropy_coef: float = 0.03,
+        entropy_coef_end: float | None = 0.001,
         use_baseline: bool = True,
-        n_episodes: int = 5000,
+        n_episodes: int = 10000,
     ) -> None:
         if not np.isfinite(lr_policy) or lr_policy <= 0.0:
             raise ValueError(f"lr_policy must be a positive finite number, got {lr_policy!r}.")
@@ -83,6 +92,13 @@ class ReinforceAgent(BaseAgent):
             raise ValueError(
                 f"entropy_coef must be a non-negative finite number, got {entropy_coef!r}."
             )
+        if entropy_coef_end is not None and (
+            not np.isfinite(entropy_coef_end) or entropy_coef_end < 0.0
+        ):
+            raise ValueError(
+                "entropy_coef_end must be None or a non-negative finite number, "
+                f"got {entropy_coef_end!r}."
+            )
         if isinstance(n_episodes, bool) or not isinstance(n_episodes, (int, np.integer)):
             raise ValueError(f"n_episodes must be a positive integer, got {n_episodes!r}.")
         if int(n_episodes) <= 0:
@@ -92,6 +108,9 @@ class ReinforceAgent(BaseAgent):
         self.lr_baseline = float(lr_baseline)
         self.gamma = float(gamma)
         self.entropy_coef = float(entropy_coef)
+        self.entropy_coef_end = (
+            None if entropy_coef_end is None else float(entropy_coef_end)
+        )
         self.use_baseline = bool(use_baseline)
         self.n_episodes = int(n_episodes)
 
@@ -122,6 +141,25 @@ class ReinforceAgent(BaseAgent):
         return float(-np.sum(probabilities * log_probs))
 
     @staticmethod
+    def _entropy_coef_at(
+        episode_idx: int,
+        n_episodes: int,
+        coef_start: float,
+        coef_end: float | None,
+    ) -> float:
+        """Return the entropy coefficient for ``episode_idx``.
+
+        When ``coef_end`` is set and differs from ``coef_start``, the coefficient
+        decreases linearly and endpoint-inclusively from ``coef_start`` at
+        episode 0 to ``coef_end`` at episode ``n_episodes - 1``. A single-episode
+        run, a ``None`` end, or an unchanged coefficient keeps ``coef_start``.
+        """
+        if coef_end is None or coef_end == coef_start or n_episodes <= 1:
+            return float(coef_start)
+        fraction = episode_idx / (n_episodes - 1)
+        return float(coef_start + (coef_end - coef_start) * fraction)
+
+    @staticmethod
     def _discounted_returns(rewards: Sequence[float], gamma: float) -> np.ndarray:
         """Compute Monte Carlo discounted returns backwards from the episode end."""
         rewards_array = np.asarray(rewards, dtype=np.float64)
@@ -146,6 +184,66 @@ class ReinforceAgent(BaseAgent):
         state_indices = np.asarray(states, dtype=np.intp)
         return returns_array - self.baseline[state_indices]
 
+    def _episode_gradients(
+        self,
+        states: Sequence[int],
+        actions: Sequence[int],
+        returns: np.ndarray,
+        *,
+        gamma: float,
+        lr_baseline: float,
+        entropy_coef: float,
+        use_baseline: bool,
+    ) -> np.ndarray:
+        """Accumulate the policy gradient and update the baseline online.
+
+        Timesteps are processed in chronological order. For each timestep the
+        advantage is formed from the baseline value *before* that timestep's
+        update, the policy term follows Issue #7 exactly,
+
+        ``sum_t gamma**t * A_t * (e_{a_t} - pi(.|s_t))``,
+
+        and the baseline is then updated immediately with the Issue equation::
+
+            baseline[s_t] += lr_baseline * (G_t - baseline[s_t])
+
+        A later visit to the same state therefore sees the already-updated
+        baseline. The entropy gradient is added unchanged, and repeated visits
+        simply accumulate their own per-timestep policy contributions (no
+        visit-count rescaling). Only the accumulated policy gradient is
+        returned; ``self.baseline`` is updated in place.
+        """
+        grad_theta = np.zeros_like(self.theta)
+        returns_array = np.asarray(returns, dtype=np.float64)
+
+        for t, (state_t, action_t) in enumerate(zip(states, actions, strict=True)):
+            probs = self._softmax(self.theta[state_t])
+            log_probs = np.log(np.clip(probs, _LOG_EPS, 1.0))
+            entropy = float(-np.sum(probs * log_probs))
+
+            one_hot = np.zeros(N_ACTIONS, dtype=np.float64)
+            one_hot[action_t] = 1.0
+
+            # Read the current baseline first so this timestep's advantage uses
+            # the value that existed before the online update below.
+            if use_baseline:
+                advantage = float(returns_array[t]) - self.baseline[state_t]
+            else:
+                advantage = float(returns_array[t])
+
+            # Score-function contribution with the Issue #7 gamma**t weight.
+            grad_theta[state_t] += (gamma**t) * advantage * (one_hot - probs)
+            # Maximizing entropy adds -pi * (log pi + H) to the logit gradient.
+            grad_theta[state_t] += entropy_coef * (-probs * (log_probs + entropy))
+
+            if use_baseline:
+                # Issue #7 online baseline update, applied immediately.
+                self.baseline[state_t] += lr_baseline * (
+                    returns_array[t] - self.baseline[state_t]
+                )
+
+        return grad_theta
+
     # ------------------------------------------------------------------
     # BaseAgent contract
     # ------------------------------------------------------------------
@@ -153,13 +251,22 @@ class ReinforceAgent(BaseAgent):
         """Train on ``env`` with a full-episode REINFORCE update.
 
         Supported keyword overrides: ``n_episodes``, ``lr_policy``,
-        ``lr_baseline``, ``gamma``, ``entropy_coef``, and ``use_baseline``.
+        ``lr_baseline``, ``gamma``, ``entropy_coef``, ``entropy_coef_end``, and
+        ``use_baseline``.
+
+        The entropy coefficient follows
+        :meth:`_entropy_coef_at`: it anneals linearly from ``entropy_coef`` to
+        ``entropy_coef_end`` across the requested episode budget, or stays fixed
+        when ``entropy_coef_end`` is ``None``.
         """
         n_episodes = int(kwargs.pop("n_episodes", self.n_episodes))
         lr_policy = float(kwargs.pop("lr_policy", self.lr_policy))
         lr_baseline = float(kwargs.pop("lr_baseline", self.lr_baseline))
         gamma = float(kwargs.pop("gamma", self.gamma))
         entropy_coef = float(kwargs.pop("entropy_coef", self.entropy_coef))
+        entropy_coef_end = kwargs.pop("entropy_coef_end", self.entropy_coef_end)
+        if entropy_coef_end is not None:
+            entropy_coef_end = float(entropy_coef_end)
         use_baseline = bool(kwargs.pop("use_baseline", self.use_baseline))
         if kwargs:
             unexpected = ", ".join(sorted(kwargs))
@@ -178,6 +285,13 @@ class ReinforceAgent(BaseAgent):
             raise ValueError(
                 f"entropy_coef must be a non-negative finite number, got {entropy_coef!r}."
             )
+        if entropy_coef_end is not None and (
+            not np.isfinite(entropy_coef_end) or entropy_coef_end < 0.0
+        ):
+            raise ValueError(
+                "entropy_coef_end must be None or a non-negative finite number, "
+                f"got {entropy_coef_end!r}."
+            )
 
         rng = make_rng(seed)
         start_time = time.perf_counter()
@@ -185,6 +299,9 @@ class ReinforceAgent(BaseAgent):
         episode_entropies: list[float] = []
 
         for episode_idx in range(n_episodes):
+            entropy_coef_t = self._entropy_coef_at(
+                episode_idx, n_episodes, entropy_coef, entropy_coef_end
+            )
             # Seed the environment's private RNG once, then let it advance.
             state, _ = env.reset(seed=seed if episode_idx == 0 else None)
 
@@ -207,44 +324,18 @@ class ReinforceAgent(BaseAgent):
                 done = bool(terminated or truncated)
 
             returns = self._discounted_returns(rewards, gamma)
-            advantages = self._advantages(returns, states, use_baseline=use_baseline)
-
-            grad_theta = np.zeros_like(self.theta)
-            grad_baseline = np.zeros_like(self.baseline)
-            state_counts = np.bincount(
-                np.asarray(states, dtype=np.intp), minlength=N_STATES
-            ).astype(np.float64)
-
-            for t, (state_t, action_t) in enumerate(zip(states, actions, strict=True)):
-                probs = self._softmax(self.theta[state_t])
-                log_probs = np.log(np.clip(probs, _LOG_EPS, 1.0))
-                entropy = float(-np.sum(probs * log_probs))
-
-                one_hot = np.zeros(N_ACTIONS, dtype=np.float64)
-                one_hot[action_t] = 1.0
-
-                # Score-function gradient: e_a - pi(.|s). Maximizing entropy
-                # adds -pi * (log pi + H) to the logit gradient.
-                grad_theta[state_t] += advantages[t] * (one_hot - probs)
-                grad_theta[state_t] += entropy_coef * (-probs * (log_probs + entropy))
-
-                if use_baseline:
-                    grad_baseline[state_t] += returns[t] - self.baseline[state_t]
-
-            # Average updates for states revisited within an episode, with a
-            # small cap so long looping episodes cannot dominate the update.
-            repeat_scale = np.minimum(
-                np.maximum(state_counts[:, None], 1.0),
-                _MAX_STATE_REPEAT_MULTIPLIER,
+            grad_theta = self._episode_gradients(
+                states,
+                actions,
+                returns,
+                gamma=gamma,
+                lr_baseline=lr_baseline,
+                entropy_coef=entropy_coef_t,
+                use_baseline=use_baseline,
             )
-            self.theta += lr_policy * grad_theta / repeat_scale
+
+            self.theta += lr_policy * grad_theta
             np.clip(self.theta, -_LOGIT_CLIP, _LOGIT_CLIP, out=self.theta)
-            if use_baseline:
-                # Average the per-visit baseline errors so frequently visited
-                # states do not receive an oversized update (k * lr > 1 would
-                # otherwise make the tabular baseline oscillate and diverge).
-                grad_baseline /= np.maximum(state_counts, 1.0)
-                self.baseline += lr_baseline * grad_baseline
 
             episode_returns.append(float(np.sum(rewards)))
             episode_entropies.append(
@@ -302,6 +393,9 @@ class ReinforceAgent(BaseAgent):
             lr_baseline=np.asarray(self.lr_baseline),
             gamma=np.asarray(self.gamma),
             entropy_coef=np.asarray(self.entropy_coef),
+            entropy_coef_end=np.asarray(
+                np.nan if self.entropy_coef_end is None else self.entropy_coef_end
+            ),
             n_episodes=np.asarray(self.n_episodes),
         )
 
@@ -346,5 +440,10 @@ class ReinforceAgent(BaseAgent):
                 self.gamma = float(np.asarray(data["gamma"]).item())
             if "entropy_coef" in files:
                 self.entropy_coef = float(np.asarray(data["entropy_coef"]).item())
+            if "entropy_coef_end" in files:
+                entropy_coef_end = float(np.asarray(data["entropy_coef_end"]).item())
+                self.entropy_coef_end = (
+                    entropy_coef_end if np.isfinite(entropy_coef_end) else None
+                )
             if "n_episodes" in files:
                 self.n_episodes = int(np.asarray(data["n_episodes"]).item())
