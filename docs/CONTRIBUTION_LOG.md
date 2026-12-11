@@ -26,7 +26,7 @@ This log records each team member's concrete deliverables and verifiable GitHub 
 | _TBD_ | `@AbooSalh` | `#1`, `#2`, `#3` | M1 | _Pending PR merge_ | _Links to merged PRs and modules_ |
 | 2026-12-10 | `@Omaral-Mukhtar` | `#4` | M1 | Implemented headless-safe 2D Matplotlib GridQuest renderer, trajectory rollout recorder, animated `.gif` exporter (`PillowWriter`), unit tests, and walkthrough doc | `src/gridquest/viz/renderer.py`, `src/gridquest/viz/__init__.py`, `tests/test_renderer.py`, `docs/explanations/04-matplotlib-renderer.md` |
 | _TBD_ | `@yomnaElmenawy` | `#5` | M2 | _Pending PR merge_ | _Links to merged PRs and modules_ |
-| _TBD_ | `@Abdullrahmanalkady-cmd` | `#6` | M2 | _Pending PR merge_ | _Links to merged PRs and modules_ |
+| 2026-12-11 | `@Abdullrahmanalkady-cmd` | `#6` | M2 | Implemented pure-NumPy `QLearningAgent` (`BaseAgent`), baseline 5-seed hyperparameter sweep (`alpha` x `epsilon_decay`), and unit tests (convergence, determinism, `.npz` parity) | `src/gridquest/agents/q_learning.py`, `experiments/sweep_td.py`, `experiments/sweep_td_results.csv`, `experiments/sweep_td_results.json`, `tests/test_q_learning.py` |and modules_ |
 | _TBD_ | `@Mostafa-abozead` | `#7` | M2 | _Pending PR merge_ | _Links to merged PRs and modules_ |
 | _TBD_ | `@Omaral-Mukhtar` | `#8`, `#9` | M3 | _Pending PR merge_ | _Links to merged PRs and experiment outputs_ |
 | _TBD_ | `@yomnaElmenawy`, `@Abdullrahmanalkady-cmd`, `@Mostafa-abozead` | `#10` | M3 | _Pending PR merge_ | _Failure case traces & diagnostic write-ups_ |
