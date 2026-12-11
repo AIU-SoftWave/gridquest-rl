@@ -1,0 +1,78 @@
+{
+  "issue": 7,
+  "environment": "baseline",
+  "environment_note": "Deterministic baseline preset; no other conditions are used.",
+  "measurement_note": "Reports raw stochastic on-policy training returns from the baseline environment. No held-out greedy-policy evaluation is performed, so these numbers do not establish that either condition learns a better final policy.",
+  "statistics_note": "All standard deviations are population standard deviations (ddof=0). 'cross_seed_population_std_per_episode' is computed across the five seeds at each episode index and is the band shown in the plot. 'final_window_cross_seed_std_of_means' is computed across the five per-seed final-window means. 'pooled_std_all_episodes' is computed over all raw episode returns pooled across seeds and therefore mixes within-seed noise with between-seed variation.",
+  "training_seeds": [
+    42,
+    101,
+    202,
+    303,
+    404
+  ],
+  "episodes_per_seed": 10000,
+  "final_window_requested": 500,
+  "final_window_episodes": 500,
+  "only_experimental_difference": "use_baseline",
+  "conditions": {
+    "with_baseline": {
+      "use_baseline": true,
+      "hyperparameters": {
+        "lr_policy": 0.05,
+        "lr_baseline": 0.1,
+        "gamma": 0.95,
+        "entropy_coef": 0.03,
+        "entropy_coef_end": 0.001,
+        "n_episodes": 10000
+      },
+      "final_window_mean_return_per_seed": [
+        13.594399999999998,
+        12.376000000000003,
+        13.546399999999997,
+        12.362000000000004,
+        13.595599999999997
+      ],
+      "final_window_cross_seed_mean": 13.09488,
+      "final_window_cross_seed_std_of_means": 0.5929608094975558,
+      "all_episodes_mean_return": 4.294231999999999,
+      "pooled_std_all_episodes": 10.936217277019324,
+      "train_time_sec_per_seed": [
+        24.716226771000947,
+        28.887934883001435,
+        29.938027653999598,
+        29.20747965100054,
+        18.744953539000562
+      ]
+    },
+    "without_baseline": {
+      "use_baseline": false,
+      "hyperparameters": {
+        "lr_policy": 0.05,
+        "lr_baseline": 0.1,
+        "gamma": 0.95,
+        "entropy_coef": 0.03,
+        "entropy_coef_end": 0.001,
+        "n_episodes": 10000
+      },
+      "final_window_mean_return_per_seed": [
+        13.592799999999997,
+        12.346800000000004,
+        12.382000000000001,
+        13.593999999999996,
+        13.9556
+      ],
+      "final_window_cross_seed_mean": 13.174240000000001,
+      "final_window_cross_seed_std_of_means": 0.6744205738261528,
+      "all_episodes_mean_return": 6.369103999999999,
+      "pooled_std_all_episodes": 10.404739489155121,
+      "train_time_sec_per_seed": [
+        19.874384961000032,
+        26.551617427001474,
+        30.278413386000466,
+        14.807598772000347,
+        13.618060918999618
+      ]
+    }
+  }
+}

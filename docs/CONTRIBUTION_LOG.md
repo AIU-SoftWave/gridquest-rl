@@ -27,7 +27,7 @@ This log records each team member's concrete deliverables and verifiable GitHub 
 | 2026-12-10 | `@Omaral-Mukhtar` | `#4` | M1 | Implemented headless-safe 2D Matplotlib GridQuest renderer, trajectory rollout recorder, animated `.gif` exporter (`PillowWriter`), unit tests, and walkthrough doc | `src/gridquest/viz/renderer.py`, `src/gridquest/viz/__init__.py`, `tests/test_renderer.py`, `docs/explanations/04-matplotlib-renderer.md` |
 | _TBD_ | `@yomnaElmenawy` | `#5` | M2 | _Pending PR merge_ | _Links to merged PRs and modules_ |
 | _TBD_ | `@Abdullrahmanalkady-cmd` | `#6` | M2 | _Pending PR merge_ | _Links to merged PRs and modules_ |
-| _TBD_ | `@Mostafa-abozead` | `#7` | M2 | _Pending PR merge_ | _Links to merged PRs and modules_ |
+| 2026-12-11 | `@Mostafa-abozead` | `#7` | M2 | Implemented tabular Softmax REINFORCE with an optional baseline; added agent and ablation tests; ran the five-seed baseline ablation and saved its returns, aggregates, plot, and summary; wrote a beginner implementation guide | src/gridquest/agents/reinforce.py, tests/test_reinforce.py, experiments/ablation_pg.py, tests/test_ablation_pg.py, experiments/ablation_pg/raw_returns.csv, experiments/ablation_pg/aggregated_stats.csv, experiments/ablation_pg/learning_curves.png, experiments/ablation_pg/summary.json, docs/explanations/07-reinforce.md |
 | _TBD_ | `@Omaral-Mukhtar` | `#8`, `#9` | M3 | _Pending PR merge_ | _Links to merged PRs and experiment outputs_ |
 | _TBD_ | `@yomnaElmenawy`, `@Abdullrahmanalkady-cmd`, `@Mostafa-abozead` | `#10` | M3 | _Pending PR merge_ | _Failure case traces & diagnostic write-ups_ |
 | _TBD_ | All 5 Members | `#11`–`#15` | M4 | _Pending PR merge_ | _Report PDF, figures, slides & Q&A notes_ |
