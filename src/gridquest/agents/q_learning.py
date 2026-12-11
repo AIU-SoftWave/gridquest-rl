@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import time
 from pathlib import Path
@@ -6,7 +6,13 @@ from typing import Any
 
 import numpy as np
 
-from gridquest.agents.base import N_ACTIONS, N_STATES, BaseAgent, make_rng
+from gridquest.agents.base import (
+    N_ACTIONS,
+    N_STATES,
+    BaseAgent,
+    make_rng,
+    validate_train_metrics,
+)
 from gridquest.env.gridworld import GridQuestEnv
 
 
@@ -173,7 +179,7 @@ class QLearningAgent(BaseAgent):
 
         train_time_sec = time.perf_counter() - start_time
 
-        return {
+        metrics: dict[str, Any] = {
             "train_time_sec": float(train_time_sec),
             "convergence_curve": episode_returns,
             "episode_returns": episode_returns,
@@ -182,6 +188,8 @@ class QLearningAgent(BaseAgent):
             "episode_steps": episode_steps,
             "success_flags": success_flags,
         }
+        validate_train_metrics(metrics)
+        return metrics
 
     def get_policy(self) -> np.ndarray:
         policy = np.zeros((self.n_states, self.n_actions), dtype=np.float64)
