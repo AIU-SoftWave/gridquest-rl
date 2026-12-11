@@ -54,7 +54,7 @@ def update(
 Why each line matters:
 1. **Off-Policy Target (`np.max(self.q_table[next_state])`):** Even when the behavior policy takes random exploratory moves, the target always bootstraps from the **highest-valued** action at `next_state`.
 2. **`terminated` vs. `truncated`:** When `terminated=True` (reaching the Goal or falling into a Hazard), the episode truly ended so `best_next = 0.0`. When `truncated=True` (hitting the 60-step horizon), future value still exists so bootstrapping remains active.
-3. **TD Error ($\delta_t$) & Step Size ($\alpha$):** `td_error` measures the surprise between the observed target and our old estimate; `alpha` (`0.20`) controls how fast `q_table[state, action]` moves toward that target.
+3. **TD Error ($\delta_t$) & Step Size ($\alpha$):** `td_error` measures the surprise between the observed target and our old estimate; `alpha` (`0.50`) controls how fast `q_table[state, action]` moves toward that target.
 
 ---
 
@@ -96,16 +96,16 @@ def select_action(
 
 To prevent data leakage from the three robustness shift variants (`variant_start_shift`, `variant_slip_shift`, `variant_reward_shift`), `sweep_td.py` tunes exclusively on `ENV_PRESETS["baseline"]` across the 5 canonical seeds `TRAIN_SEEDS = (42, 101, 202, 303, 404)`:
 
-- **Grid Searched:** $\alpha \in \{0.05, 0.10, 0.20, 0.30, 0.50\} \times \lambda_\epsilon \in \{0.990, 0.995, 0.998\}$ (`15` configurations $\times$ `5` seeds, `2,500` episodes each, $\gamma = 0.95$).
+- **Grid Searched:** $\alpha \in \{0.05, 0.10, 0.20, 0.30, 0.50\} \times \lambda_\epsilon \in \{0.990, 0.995, 0.998\}$ (`15` configurations $\times$ `5` seeds, `2,500` episodes each, $\gamma = 0.99$).
 - **Held-Out Evaluation:** After each training run, greedy performance is averaged over `10` episodes seeded via `make_eval_seed(train_seed, ep_idx)`.
 - **Artifacts Saved:** `experiments/sweep_td_results.csv` and `experiments/sweep_td_results.json`.
 
 | Rank | $\alpha$ | $\lambda_\epsilon$ | Greedy Return (Mean $\pm$ Std) | Success Rate | Mean Steps | Last-100 Train Return | Final Mean $|\delta_t|$ |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1 (Selected)** | **0.20** | **0.995** | **14.00 $\pm$ 0.00** | **1.00** | **10.0** | **12.84** | **0.0018** |
-| 2 | 0.20 | 0.998 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.69 | 0.0008 |
-| 3 | 0.50 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.67 | 0.0023 |
-| 4 | 0.05 | 0.990 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.64 | 0.0932 |
-| 5 | 0.10 | 0.990 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.61 | 0.0237 |
+| **1 (Selected)** | **0.50** | **0.995** | **14.00 $\pm$ 0.00** | **1.00** | **10.0** | **12.83** | **0.0008** |
+| 2 | 0.10 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.75 | 0.0165 |
+| 3 | 0.30 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.66 | 0.0007 |
+| 4 | 0.20 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.62 | 0.0011 |
+| 5 | 0.30 | 0.990 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.58 | 0.0038 |
 
-**Why `alpha = 0.20, epsilon_decay = 0.995` won:** It achieved the exact optimal baseline greedy return (`14.00 +/- 0.00` in `10.0` steps across all 5 seeds) while recording the highest late-training return (`12.84`) and low residual TD error (`0.0018`).
+**Why `alpha = 0.50, epsilon_decay = 0.995` won:** All 15 configurations converged to the optimal baseline greedy return (`14.00 +/- 0.00` in `10.0` steps across all 5 seeds); `alpha = 0.50, epsilon_decay = 0.995` recorded the highest late-training stability (`12.83` mean return over the final 100 episodes) and near-zero residual TD error (`0.0008`).

@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import time
 from pathlib import Path
@@ -37,8 +37,8 @@ class QLearningAgent(BaseAgent):
         self,
         n_states: int = N_STATES,
         n_actions: int = N_ACTIONS,
-        alpha: float = 0.2,
-        gamma: float = 0.95,
+        alpha: float = 0.5,
+        gamma: float = 0.99,
         epsilon_start: float = 1.0,
         epsilon_end: float = 0.05,
         epsilon_decay: float = 0.995,

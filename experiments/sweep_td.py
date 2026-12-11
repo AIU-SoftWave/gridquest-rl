@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import csv
 import json
@@ -46,7 +46,7 @@ def evaluate_greedy_baseline(
 def run_sweep(
     alphas: tuple[float, ...] = (0.05, 0.1, 0.2, 0.3, 0.5),
     epsilon_decays: tuple[float, ...] = (0.99, 0.995, 0.998),
-    gamma: float = 0.95,
+    gamma: float = 0.99,
     epsilon_start: float = 1.0,
     epsilon_end: float = 0.05,
     n_episodes: int = 2500,

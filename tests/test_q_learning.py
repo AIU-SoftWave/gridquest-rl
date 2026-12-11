@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from pathlib import Path
 
@@ -32,11 +32,11 @@ def _run_greedy_episode(env: GridQuestEnv, agent: QLearningAgent, seed: int = 0)
 
 
 def test_q_learning_single_update_matches_bellman_td() -> None:
-    agent = QLearningAgent(alpha=0.5, gamma=0.95)
+    agent = QLearningAgent(alpha=0.5, gamma=0.99)
     agent.q_table[5, 2] = 4.0
 
     td_error = agent.update(state=0, action=1, reward=2.0, next_state=5, terminated=False)
-    expected_target = 2.0 + 0.95 * 4.0
+    expected_target = 2.0 + 0.99 * 4.0
     assert np.isclose(td_error, expected_target)
     assert np.isclose(agent.q_table[0, 1], 0.5 * expected_target)
 
@@ -62,7 +62,7 @@ def test_q_learning_is_model_free_never_calls_transition_model(
 
 def test_q_learning_converges_to_exact_optimum_on_baseline() -> None:
     env = GridQuestEnv(ENV_PRESETS["baseline"])
-    agent = QLearningAgent(alpha=0.2, gamma=0.95, epsilon_decay=0.995, n_episodes=2500)
+    agent = QLearningAgent(alpha=0.2, gamma=0.99, epsilon_decay=0.995, n_episodes=2500)
     metrics = agent.train(env, seed=42)
 
     validate_train_metrics(metrics)
@@ -116,7 +116,7 @@ def test_q_learning_greedy_evaluation_is_deterministic() -> None:
 
 def test_q_learning_save_load_npz_parity(tmp_path: Path) -> None:
     env = GridQuestEnv(ENV_PRESETS["baseline"])
-    agent = QLearningAgent(alpha=0.25, gamma=0.95, epsilon_decay=0.995, n_episodes=1000)
+    agent = QLearningAgent(alpha=0.25, gamma=0.99, epsilon_decay=0.995, n_episodes=1000)
     agent.train(env, seed=101)
 
     ckpt_path = tmp_path / "q_learning_seed101.npz"
