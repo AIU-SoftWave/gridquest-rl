@@ -18,9 +18,11 @@ All three RL agent families operate on the 6×6 `GridQuestEnv` discrete MDP with
 
 **Algorithm Overview.** Q-Learning is a **model-free, off-policy** temporal-difference (TD) control algorithm that learns the optimal action-value function $Q^*(s, a)$ directly from environment interactions $(s_t, a_t, r_t, s_{t+1})$ without requiring access to the exact transition dynamics $P(s', r \mid s, a)$.
 
-**Tabular Representation.** We maintain a dense table $Q \in \mathbb{R}^{288 \times 4}$ initialized to zeros:
+**Tabular Representation & Optimistic Initialization.** We maintain a dense table $Q \in \mathbb{R}^{288 \times 4}$ initialized optimistically to $Q_0(s, a) = 15.0$:
 
-$$Q_0(s, a) = 0 \quad \forall s \in \mathcal{S},\; a \in \mathcal{A}.$$
+$$Q_0(s, a) = 15.0 \quad \forall s \in \mathcal{S},\; a \in \mathcal{A}.$$
+
+Under $\gamma = 0.99$, the global optimum collects all three coins (`C2 -> C3 -> C1 -> G`, discounted return `15.40` in `18` steps), whereas skipping `C1=(0, 4)` produces a 2-coin local optimum (`14.00` in `10` steps). Optimistic initialization encourages systematic exploration of the 8-step detour to `C1` before greedy exploitation settles.
 
 **TD Update Rule.** After executing action $a_t$ in state $s_t$, observing reward $r_t$ and next state $s_{t+1}$ (with terminal indicator $\mathbb{I}_{\text{term}}$), the TD target $y_t$, TD error $\delta_t$, and table update are:
 
@@ -61,7 +63,7 @@ To guarantee fair comparison and interchangeable evaluation across DP, TD, and P
 | `get_policy()` | Returns a validated `(288, 4)` row-stochastic NumPy array representing $\pi(a \mid s)$ across all 288 states (including unreachable wall/terminal rows). |
 | `save(path)` / `load(path)` | Persists and restores frozen parameters to `.npz` checkpoints with exact bit-for-bit greedy action parity. |
 
-For **Q-Learning** (`src/gridquest/agents/q_learning.py`), `QLearningAgent` is implemented in pure NumPy with zero external RL libraries, storing the `(288, 4)` `q_table` alongside hyperparameters in `.npz` checkpoints.
+For **Q-Learning** (`src/gridquest/agents/q_learning.py`), `QLearningAgent` is implemented in pure NumPy with zero external RL libraries, storing the `(288, 4)` `q_table` alongside hyperparameters (`alpha`, `gamma`, `epsilon_*`, `n_episodes`, `q_init`) in `.npz` checkpoints.
 
 ### 4.2 Seeding & Anti-Leakage Protocol
 
@@ -71,27 +73,28 @@ For **Q-Learning** (`src/gridquest/agents/q_learning.py`), `QLearningAgent` is i
 
 ### 4.3 TD (Q-Learning) Hyperparameter Sweep & Final Configuration
 
-We performed a baseline-only grid search (`experiments/sweep_td.py`) over learning rate $\alpha \in \{0.05, 0.10, 0.20, 0.30, 0.50\}$ and exponential decay factor $\lambda_\epsilon \in \{0.990, 0.995, 0.998\}$ (15 configurations $\times$ 5 `TRAIN_SEEDS`, with $\gamma = 0.99$, $\epsilon_{\text{start}} = 1.0$, $\epsilon_{\text{end}} = 0.05$, and $2{,}500$ episodes per seed). Full sweep logs are archived in `experiments/sweep_td_results.csv` and `experiments/sweep_td_results.json`.
+We performed a baseline-only grid search (`experiments/sweep_td.py`) over learning rate $\alpha \in \{0.10, 0.20, 0.30, 0.50\}$ and exponential decay factor $\lambda_\epsilon \in \{0.9985, 0.9990, 0.9995\}$ (12 configurations $\times$ 5 `TRAIN_SEEDS`, with $\gamma = 0.99$, $Q_0 = 15.0$, $\epsilon_{\text{start}} = 1.0$, $\epsilon_{\text{end}} = 0.05$, and $5{,}000$ episodes per seed). Full sweep logs are archived in `experiments/sweep_td_results.csv` and `experiments/sweep_td_results.json`.
 
-**Top Sweep Configurations (Baseline, 5-Seed Mean, $\gamma = 0.99$):**
+**Top Sweep Configurations (Baseline, 5-Seed Mean, $\gamma = 0.99$, $Q_0 = 15.0$):**
 
 | Rank | $\alpha$ | $\lambda_\epsilon$ | Greedy Return (Mean $\pm$ Std) | Success Rate | Mean Steps | Last-100 Train Return | Final Mean $|\delta_t|$ | Train Time (s) |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1 (Selected)** | **0.50** | **0.995** | **14.00 $\pm$ 0.00** | **1.00** | **10.0** | **12.83** | **0.0008** | **0.569** |
-| 2 | 0.10 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.75 | 0.0165 | 1.619 |
-| 3 | 0.30 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.66 | 0.0007 | 0.594 |
-| 4 | 0.20 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.62 | 0.0011 | 0.632 |
-| 5 | 0.30 | 0.990 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.58 | 0.0038 | 0.618 |
-| 15 (Worst) | 0.05 | 0.998 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.24 | 0.0288 | 0.589 |
+| **1 (Selected)** | **0.20** | **0.9985** | **15.40 $\pm$ 0.00** | **1.00** | **18.0** | **13.77** | **0.0057** | **7.149** |
+| 2 | 0.50 | 0.9985 | 15.40 $\pm$ 0.00 | 1.00 | 18.0 | 13.73 | 0.0006 | 6.092 |
+| 3 | 0.10 | 0.9985 | 15.40 $\pm$ 0.00 | 1.00 | 18.0 | 13.64 | 0.0091 | 2.995 |
+| 4 | 0.20 | 0.9990 | 15.40 $\pm$ 0.00 | 1.00 | 18.0 | 13.59 | 0.0059 | 6.859 |
+| 5 | 0.10 | 0.9990 | 15.40 $\pm$ 0.00 | 1.00 | 18.0 | 13.45 | 0.0093 | 8.758 |
+| 12 (Last) | 0.10 | 0.9995 | 15.40 $\pm$ 0.00 | 1.00 | 18.0 | 10.66 | 0.0387 | 7.221 |
 
-**Selection Rationale:** All 15 configurations converged to the optimal deterministic baseline greedy return (`14.00 +/- 0.00` in `10.0` steps across all 5 seeds). We selected **`alpha = 0.50`, `epsilon_decay = 0.995`** because it achieved the highest late-training stability (`12.83` mean return over the final 100 training episodes) while driving the final mean absolute TD error down to `0.0008`.
+**Selection Rationale:** All 12 configurations escaped the 2-coin `14.00` local optimum and converged to the true 3-coin global optimum (**`15.40 +/- 0.00`** in **`18.0` steps**) across all 5 seeds. We selected **`alpha = 0.20`, `epsilon_decay = 0.9985`** because it achieved the highest late-training stability (`13.77` mean return over the final 100 training episodes) while keeping residual TD error low (`0.0057`).
 
 ### 4.4 Consolidated Hyperparameter Summary
 
 | Parameter | DP (Value Iteration) | TD (Q-Learning) | PG (Softmax REINFORCE) |
 | :--- | :---: | :---: | :---: |
 | Discount factor ($\gamma$) | `0.99` | `0.99` | `0.99` |
-| Learning rate ($\alpha$) | N/A | `0.50` | *TBD (`@Mostafa-abozead`)* |
-| Exploration schedule | N/A (Model-based) | $\epsilon$: `1.0` $\to$ `0.05`, decay `0.995`/ep | Softmax $\pi_\theta(a \mid s)$ |
-| Training budget | *TBD (`@yomnaElmenawy`)* | `2,500` episodes / seed | *TBD (`@Mostafa-abozead`)* |
+| Learning rate ($\alpha$) | N/A | `0.20` | *TBD (`@Mostafa-abozead`)* |
+| Initialization | N/A | Optimistic $Q_0 = 15.0$ | Zero logits $\theta_0 = 0$ |
+| Exploration schedule | N/A (Model-based) | $\epsilon$: `1.0` $\to$ `0.05`, decay `0.9985`/ep | Softmax $\pi_\theta(a \mid s)$ |
+| Training budget | *TBD (`@yomnaElmenawy`)* | `5,000` episodes / seed | *TBD (`@Mostafa-abozead`)* |
 | Training seeds | Deterministic | `(42, 101, 202, 303, 404)` | `(42, 101, 202, 303, 404)` |
