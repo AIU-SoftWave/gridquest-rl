@@ -61,9 +61,9 @@ On the deterministic `baseline` preset, each transition starts with a `-0.2` ste
 | `theta` | `(288, 4)` | Four action logits for each state. Softmax converts a row to probabilities. | All zeros |
 | `baseline` | `(288,)` | State-value estimate \(b(s)\), used only in the learning update. | All zeros |
 
-With four equal zero logits, the initial action probabilities are uniform: \(0.25\) each. The baseline is not used to select actions. Its default learning rate is `lr_baseline=0.10`; the policy learning rate is `lr_policy=0.05`. They update different tables and are independently configurable.
+With four equal zero logits, the initial action probabilities are uniform: \(0.25\) each. The baseline is not used to select actions. Its default learning rate is `lr_baseline=0.10`; the policy learning rate is `lr_policy=0.02`. They update different tables and are independently configurable.
 
-The public constructor defaults also include `gamma=0.95`, `entropy_coef=0.03`, `entropy_coef_end=0.001`, `use_baseline=True`, and `n_episodes=10000`.
+The public constructor defaults also include `gamma=0.99`, `entropy_coef=0.03`, `entropy_coef_end=0.001`, `use_baseline=True`, and `n_episodes=10000`.
 
 ## 4. Stable probabilities and action selection
 
@@ -252,12 +252,14 @@ The saved 10,000-episode run reports:
 
 | Statistic | With baseline | Without baseline |
 | --- | ---: | ---: |
-| Mean of per-seed final 500-episode means | 13.09488 | 13.17424 |
-| Std across those five per-seed means | 0.59296 | 0.67442 |
-| Mean across all 50,000 training returns | 4.29423 | 6.36910 |
-| Pooled std across all 50,000 training returns | 10.93622 | 10.40474 |
+| Mean of per-seed final 500-episode means | 13.40032 | -0.42608 |
+| Std across those five per-seed means | 0.56320 | 11.77806 |
+| Mean across all 50,000 training returns | 10.71470 | -0.92264 |
+| Pooled std across all 50,000 training returns | 7.41640 | 11.84107 |
 
-The per-seed final-window means are `[13.5944, 12.3760, 13.5464, 12.3620, 13.5956]` with the baseline and `[13.5928, 12.3468, 12.3820, 13.5940, 13.9556]` without it. I recomputed these values and the pooled statistics from `raw_returns.csv`; the per-episode deviations also match `aggregated_stats.csv` within floating-point rounding. These descriptive results do not establish that either condition is universally better.
+The per-seed final-window means are `[13.5752, 12.3228, 13.5352, 13.9860, 13.5824]` with the baseline and `[-11.9992, 13.9788, -9.0000, 13.8944, -9.0044]` without it. These values and the pooled statistics are recomputed from `raw_returns.csv`; the per-episode deviations also match `aggregated_stats.csv` within floating-point rounding. These descriptive results do not establish that either condition is universally better.
+
+The policy learning-rate default is `0.02`. A bounded comparison on all five project seeds found that changing only `lr_policy` from `0.05` to `0.02` met the held-out greedy success target on every seed; raising the entropy floor alone to `0.01` did not. A separate held-out evaluation of the selected baseline-enabled configuration produced 100/100 goal successes for each training seed. That evaluation is distinct from this training-return ablation and is not included in its CSV or summary.
 
 ### Training returns are not held-out greedy evaluation
 

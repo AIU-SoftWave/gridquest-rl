@@ -9,10 +9,13 @@ import numpy as np
 import pytest
 
 from gridquest.agents import (
+    EVAL_EPISODES_PER_SEED,
     N_ACTIONS,
     N_STATES,
     TRAIN_SEEDS,
+    ExperimentConfig,
     ReinforceAgent,
+    make_eval_seed,
     make_rng,
     validate_policy,
     validate_train_metrics,
@@ -96,6 +99,37 @@ def test_initial_policy_is_uniform_and_valid() -> None:
     assert np.array_equal(agent.baseline, np.zeros(N_STATES))
     validate_policy(policy)
     assert np.allclose(policy, 1.0 / N_ACTIONS)
+
+
+def test_default_gamma_matches_experiment_config() -> None:
+    agent = ReinforceAgent()
+    config = ExperimentConfig()
+
+    assert agent.gamma == config.gamma == 0.99
+
+
+@pytest.mark.parametrize("seed", TRAIN_SEEDS)
+def test_default_baseline_meets_held_out_greedy_success_target(seed: int) -> None:
+    agent = ReinforceAgent()
+    env = _baseline_env()
+    agent.train(env, seed=seed)
+    theta_before_evaluation = agent.theta.copy()
+    baseline_before_evaluation = agent.baseline.copy()
+
+    successes = 0
+    for episode_idx in range(EVAL_EPISODES_PER_SEED):
+        state, _ = env.reset(seed=make_eval_seed(seed, episode_idx))
+        terminated = False
+        truncated = False
+        info: dict[str, Any] = {}
+        while not (terminated or truncated):
+            action = agent.select_action(state, greedy=True)
+            state, _, terminated, truncated, info = env.step(action)
+        successes += int(bool(info["success"]))
+
+    assert successes >= 95
+    assert np.array_equal(agent.theta, theta_before_evaluation)
+    assert np.array_equal(agent.baseline, baseline_before_evaluation)
 
 
 def test_get_policy_stays_valid_with_extreme_logits() -> None:
@@ -382,6 +416,67 @@ def test_training_metrics_and_entropy_recording() -> None:
     validate_policy(agent.get_policy())
 
 
+def test_retraining_resets_tables_and_matches_a_fresh_agent() -> None:
+    class _RecordingAgent(ReinforceAgent):
+        def __init__(self) -> None:
+            super().__init__(n_episodes=5)
+            self.training_start_tables: list[tuple[np.ndarray, np.ndarray]] = []
+
+        def _collect_episode(
+            self,
+            env: GridQuestEnv,
+            rng: np.random.Generator,
+            seed: int,
+            episode_idx: int,
+        ) -> tuple[list[int], list[int], list[float], list[float]]:
+            if episode_idx == 0:
+                self.training_start_tables.append((self.theta.copy(), self.baseline.copy()))
+            return super()._collect_episode(env, rng, seed, episode_idx)
+
+    seed = 42
+    agent = _RecordingAgent()
+    first_metrics = agent.train(_baseline_env(), seed=seed)
+    first_theta_array = agent.theta
+    first_baseline_array = agent.baseline
+    first_theta = agent.theta.copy()
+    first_baseline = agent.baseline.copy()
+
+    assert np.any(first_theta != 0.0)
+    assert np.any(first_baseline != 0.0)
+
+    second_metrics = agent.train(_baseline_env(), seed=seed)
+    fresh_agent = ReinforceAgent(n_episodes=5)
+    fresh_metrics = fresh_agent.train(_baseline_env(), seed=seed)
+
+    zero_theta = np.zeros((N_STATES, N_ACTIONS), dtype=np.float64)
+    zero_baseline = np.zeros(N_STATES, dtype=np.float64)
+    assert len(agent.training_start_tables) == 2
+    for theta_at_start, baseline_at_start in agent.training_start_tables:
+        assert np.array_equal(theta_at_start, zero_theta)
+        assert np.array_equal(baseline_at_start, zero_baseline)
+
+    assert agent.theta is not first_theta_array
+    assert agent.baseline is not first_baseline_array
+    assert np.array_equal(agent.theta, fresh_agent.theta)
+    assert np.array_equal(agent.baseline, fresh_agent.baseline)
+    for metric in ("convergence_curve", "episode_returns", "entropies", "mean_entropy"):
+        assert second_metrics[metric] == fresh_metrics[metric]
+    assert first_metrics["episode_returns"] == second_metrics["episode_returns"]
+
+
+def test_invalid_training_parameters_preserve_learned_tables() -> None:
+    agent = ReinforceAgent(n_episodes=5)
+    agent.train(_baseline_env(), seed=42)
+    theta_before = agent.theta.copy()
+    baseline_before = agent.baseline.copy()
+
+    with pytest.raises(ValueError, match="n_episodes must be positive"):
+        agent.train(_baseline_env(), seed=101, n_episodes=0)
+
+    assert np.array_equal(agent.theta, theta_before)
+    assert np.array_equal(agent.baseline, baseline_before)
+
+
 @pytest.mark.parametrize("truncated", [False, True])
 def test_training_stops_on_termination_and_truncation(truncated: bool) -> None:
     env = _HorizonEnv(horizon=4, truncated=truncated)
@@ -440,6 +535,25 @@ def test_different_seeds_produce_different_updates() -> None:
 # ---------------------------------------------------------------------------
 # Checkpointing
 # ---------------------------------------------------------------------------
+def _write_checkpoint(
+    path: Path, **metadata: np.ndarray
+) -> Path:
+    payload: dict[str, Any] = {
+        "theta": np.full((N_STATES, N_ACTIONS), 0.25, dtype=np.float64),
+        "baseline": np.full(N_STATES, -0.5, dtype=np.float64),
+        "use_baseline": np.asarray(True),
+        "lr_policy": np.asarray(0.02),
+        "lr_baseline": np.asarray(0.10),
+        "gamma": np.asarray(0.99),
+        "entropy_coef": np.asarray(0.03),
+        "entropy_coef_end": np.asarray(0.001),
+        "n_episodes": np.asarray(10000),
+    }
+    payload.update(metadata)
+    np.savez(path, **payload)
+    return path
+
+
 def test_save_and_load_roundtrip(tmp_path: Path) -> None:
     agent = ReinforceAgent(n_episodes=20)
     agent.train(_baseline_env(), seed=42)
@@ -474,6 +588,147 @@ def test_save_load_preserves_disabled_entropy_schedule(tmp_path: Path) -> None:
     loaded = ReinforceAgent()
     loaded.load(checkpoint)
     assert loaded.entropy_coef_end is None
+
+
+def test_load_without_optional_metadata_preserves_configuration(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "tables_only.npz"
+    np.savez(
+        checkpoint,
+        theta=np.full((N_STATES, N_ACTIONS), 0.25),
+        baseline=np.full(N_STATES, -0.5),
+    )
+    loaded = ReinforceAgent(
+        lr_policy=0.04,
+        lr_baseline=0.2,
+        gamma=0.8,
+        entropy_coef=0.05,
+        entropy_coef_end=None,
+        use_baseline=False,
+        n_episodes=25,
+    )
+
+    loaded.load(checkpoint)
+
+    assert np.all(loaded.theta == 0.25)
+    assert np.all(loaded.baseline == -0.5)
+    assert (
+        loaded.lr_policy,
+        loaded.lr_baseline,
+        loaded.gamma,
+        loaded.entropy_coef,
+        loaded.entropy_coef_end,
+        loaded.use_baseline,
+        loaded.n_episodes,
+    ) == (0.04, 0.2, 0.8, 0.05, None, False, 25)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("use_baseline", np.asarray(1)),
+        ("lr_policy", np.asarray("0.02")),
+        ("gamma", np.asarray([0.99])),
+        ("n_episodes", np.asarray(3.0)),
+        ("lr_policy", np.asarray(0.0)),
+        ("lr_baseline", np.asarray(-0.1)),
+        ("gamma", np.asarray(0.0)),
+        ("gamma", np.asarray(1.01)),
+        ("gamma", np.asarray(np.nan)),
+        ("entropy_coef", np.asarray(-0.1)),
+        ("entropy_coef", np.asarray(np.inf)),
+        ("entropy_coef_end", np.asarray(-0.1)),
+        ("entropy_coef_end", np.asarray(np.inf)),
+        ("n_episodes", np.asarray(0)),
+    ],
+)
+def test_load_rejects_invalid_optional_metadata_atomically(
+    tmp_path: Path, field: str, value: np.ndarray
+) -> None:
+    checkpoint = _write_checkpoint(tmp_path / "invalid_metadata.npz", **{field: value})
+    agent = ReinforceAgent(
+        lr_policy=0.04,
+        lr_baseline=0.2,
+        gamma=0.8,
+        entropy_coef=0.05,
+        entropy_coef_end=None,
+        use_baseline=False,
+        n_episodes=25,
+    )
+    agent.theta[0] = [1.0, 2.0, 3.0, 4.0]
+    agent.baseline[0] = 5.0
+    theta_before = agent.theta.copy()
+    baseline_before = agent.baseline.copy()
+    config_before = (
+        agent.lr_policy,
+        agent.lr_baseline,
+        agent.gamma,
+        agent.entropy_coef,
+        agent.entropy_coef_end,
+        agent.use_baseline,
+        agent.n_episodes,
+    )
+
+    with pytest.raises(ValueError, match=f"Checkpoint {field}"):
+        agent.load(checkpoint)
+
+    assert np.array_equal(agent.theta, theta_before)
+    assert np.array_equal(agent.baseline, baseline_before)
+    assert (
+        agent.lr_policy,
+        agent.lr_baseline,
+        agent.gamma,
+        agent.entropy_coef,
+        agent.entropy_coef_end,
+        agent.use_baseline,
+        agent.n_episodes,
+    ) == config_before
+
+
+def test_failed_load_keeps_trained_agent_unchanged(tmp_path: Path) -> None:
+    agent = ReinforceAgent(n_episodes=5)
+    agent.train(_baseline_env(), seed=42)
+    theta_before = agent.theta.copy()
+    baseline_before = agent.baseline.copy()
+    config_before = (
+        agent.lr_policy,
+        agent.lr_baseline,
+        agent.gamma,
+        agent.entropy_coef,
+        agent.entropy_coef_end,
+        agent.use_baseline,
+        agent.n_episodes,
+    )
+    checkpoint = _write_checkpoint(
+        tmp_path / "invalid_late_metadata.npz",
+        lr_policy=np.asarray(0.04),
+        gamma=np.asarray(0.8),
+        n_episodes=np.asarray(0),
+    )
+
+    with pytest.raises(ValueError, match="Checkpoint n_episodes"):
+        agent.load(checkpoint)
+
+    assert np.array_equal(agent.theta, theta_before)
+    assert np.array_equal(agent.baseline, baseline_before)
+    assert (
+        agent.lr_policy,
+        agent.lr_baseline,
+        agent.gamma,
+        agent.entropy_coef,
+        agent.entropy_coef_end,
+        agent.use_baseline,
+        agent.n_episodes,
+    ) == config_before
+
+
+def test_load_missing_checkpoint_does_not_create_parent_directory(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "missing" / "reinforce.npz"
+    assert not checkpoint.parent.exists()
+
+    with pytest.raises(FileNotFoundError):
+        ReinforceAgent().load(checkpoint)
+
+    assert not checkpoint.parent.exists()
 
 
 def test_save_rejects_non_npz_path(tmp_path: Path) -> None:

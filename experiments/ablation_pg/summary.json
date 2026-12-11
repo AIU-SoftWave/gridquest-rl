@@ -19,59 +19,59 @@
     "with_baseline": {
       "use_baseline": true,
       "hyperparameters": {
-        "lr_policy": 0.05,
+        "lr_policy": 0.02,
         "lr_baseline": 0.1,
-        "gamma": 0.95,
+        "gamma": 0.99,
         "entropy_coef": 0.03,
         "entropy_coef_end": 0.001,
         "n_episodes": 10000
       },
       "final_window_mean_return_per_seed": [
-        13.594399999999998,
-        12.376000000000003,
-        13.546399999999997,
-        12.362000000000004,
-        13.595599999999997
+        13.575199999999997,
+        12.3228,
+        13.535199999999998,
+        13.986,
+        13.582399999999998
       ],
-      "final_window_cross_seed_mean": 13.09488,
-      "final_window_cross_seed_std_of_means": 0.5929608094975558,
-      "all_episodes_mean_return": 4.294231999999999,
-      "pooled_std_all_episodes": 10.936217277019324,
+      "final_window_cross_seed_mean": 13.400319999999997,
+      "final_window_cross_seed_std_of_means": 0.5632049658871975,
+      "all_episodes_mean_return": 10.714704,
+      "pooled_std_all_episodes": 7.416404937190524,
       "train_time_sec_per_seed": [
-        24.716226771000947,
-        28.887934883001435,
-        29.938027653999598,
-        29.20747965100054,
-        18.744953539000562
+        12.486188873001083,
+        27.769055857999774,
+        11.854221139998117,
+        9.97617876500226,
+        12.58680906399968
       ]
     },
     "without_baseline": {
       "use_baseline": false,
       "hyperparameters": {
-        "lr_policy": 0.05,
+        "lr_policy": 0.02,
         "lr_baseline": 0.1,
-        "gamma": 0.95,
+        "gamma": 0.99,
         "entropy_coef": 0.03,
         "entropy_coef_end": 0.001,
         "n_episodes": 10000
       },
       "final_window_mean_return_per_seed": [
-        13.592799999999997,
-        12.346800000000004,
-        12.382000000000001,
-        13.593999999999996,
-        13.9556
+        -11.999199999999997,
+        13.978800000000001,
+        -8.999999999999998,
+        13.8944,
+        -9.004399999999999
       ],
-      "final_window_cross_seed_mean": 13.174240000000001,
-      "final_window_cross_seed_std_of_means": 0.6744205738261528,
-      "all_episodes_mean_return": 6.369103999999999,
-      "pooled_std_all_episodes": 10.404739489155121,
+      "final_window_cross_seed_mean": -0.42607999999999857,
+      "final_window_cross_seed_std_of_means": 11.778060111648266,
+      "all_episodes_mean_return": -0.9226359999999986,
+      "pooled_std_all_episodes": 11.841067705722486,
       "train_time_sec_per_seed": [
-        19.874384961000032,
-        26.551617427001474,
-        30.278413386000466,
-        14.807598772000347,
-        13.618060918999618
+        47.59250880500258,
+        9.385120178998477,
+        47.61219921000156,
+        9.871701236002991,
+        47.62398868300079
       ]
     }
   }

@@ -72,9 +72,9 @@ class ReinforceAgent(BaseAgent):
 
     def __init__(
         self,
-        lr_policy: float = 0.05,
+        lr_policy: float = 0.02,
         lr_baseline: float = 0.10,
-        gamma: float = 0.95,
+        gamma: float = 0.99,
         entropy_coef: float = 0.03,
         entropy_coef_end: float | None = 0.001,
         use_baseline: bool = True,
@@ -125,8 +125,9 @@ class ReinforceAgent(BaseAgent):
     def _softmax(logits: np.ndarray) -> np.ndarray:
         """Return a numerically stable softmax along the last axis.
 
-        Subtracting the per-row maximum before exponentiation prevents overflow
-        (and therefore ``NaN``/``inf``), even for very large logits.
+        For finite logits, subtracting the per-row maximum preserves the
+        probabilities and prevents exponentiation overflow. It does not
+        sanitize NaN or infinite inputs.
         """
         values = np.asarray(logits, dtype=np.float64)
         shifted = values - np.max(values, axis=-1, keepdims=True)
@@ -386,6 +387,9 @@ class ReinforceAgent(BaseAgent):
             use_baseline,
         ) = self._resolve_training_parameters(kwargs)
 
+        self.theta = np.zeros((N_STATES, N_ACTIONS), dtype=np.float64)
+        self.baseline = np.zeros(N_STATES, dtype=np.float64)
+
         rng = make_rng(seed)
         start_time = time.perf_counter()
         episode_returns: list[float] = []
@@ -467,7 +471,9 @@ class ReinforceAgent(BaseAgent):
 
     def load(self, path: Path) -> None:
         """Load and validate a checkpoint produced by :meth:`save`."""
-        target = self._prepare_save_path(path)
+        target = Path(path)
+        if target.suffix != ".npz":
+            raise ValueError(f"Checkpoint path must end with '.npz', got {target!r}.")
         with np.load(target, allow_pickle=False) as data:
             files = set(data.files)
             missing = {"theta", "baseline"} - files
@@ -493,23 +499,75 @@ class ReinforceAgent(BaseAgent):
             if not np.all(np.isfinite(baseline)):
                 raise ValueError("Checkpoint baseline contains NaN or infinite values.")
 
-            self.theta = theta.copy()
-            self.baseline = baseline.copy()
+            use_baseline = self.use_baseline
+            lr_policy = self.lr_policy
+            lr_baseline = self.lr_baseline
+            gamma = self.gamma
+            entropy_coef = self.entropy_coef
+            entropy_coef_end = self.entropy_coef_end
+            n_episodes = self.n_episodes
+
+            def read_scalar(name: str, kinds: str) -> Any:
+                value = np.asarray(data[name])
+                if value.ndim != 0 or value.dtype.kind not in kinds:
+                    raise ValueError(
+                        f"Checkpoint {name} must be a scalar with a supported type, "
+                        f"got shape {value.shape} and dtype {value.dtype}."
+                    )
+                return value.item()
+
+            def read_numeric(name: str) -> float:
+                value = float(read_scalar(name, "iuf"))
+                if not np.isfinite(value):
+                    raise ValueError(f"Checkpoint {name} must be finite.")
+                return value
 
             if "use_baseline" in files:
-                self.use_baseline = bool(np.asarray(data["use_baseline"]).item())
+                use_baseline = bool(read_scalar("use_baseline", "b"))
             if "lr_policy" in files:
-                self.lr_policy = float(np.asarray(data["lr_policy"]).item())
+                lr_policy = read_numeric("lr_policy")
+                if lr_policy <= 0.0:
+                    raise ValueError("Checkpoint lr_policy must be positive and finite.")
             if "lr_baseline" in files:
-                self.lr_baseline = float(np.asarray(data["lr_baseline"]).item())
+                lr_baseline = read_numeric("lr_baseline")
+                if lr_baseline < 0.0:
+                    raise ValueError(
+                        "Checkpoint lr_baseline must be non-negative and finite."
+                    )
             if "gamma" in files:
-                self.gamma = float(np.asarray(data["gamma"]).item())
+                gamma = read_numeric("gamma")
+                if not (0.0 < gamma <= 1.0):
+                    raise ValueError("Checkpoint gamma must be in (0.0, 1.0].")
             if "entropy_coef" in files:
-                self.entropy_coef = float(np.asarray(data["entropy_coef"]).item())
+                entropy_coef = read_numeric("entropy_coef")
+                if entropy_coef < 0.0:
+                    raise ValueError(
+                        "Checkpoint entropy_coef must be non-negative and finite."
+                    )
             if "entropy_coef_end" in files:
-                entropy_coef_end = float(np.asarray(data["entropy_coef_end"]).item())
-                self.entropy_coef_end = (
-                    entropy_coef_end if np.isfinite(entropy_coef_end) else None
-                )
+                saved_entropy_end = float(read_scalar("entropy_coef_end", "iuf"))
+                if np.isnan(saved_entropy_end):
+                    entropy_coef_end = None
+                elif not np.isfinite(saved_entropy_end) or saved_entropy_end < 0.0:
+                    raise ValueError(
+                        "Checkpoint entropy_coef_end must be None or a "
+                        "non-negative finite number."
+                    )
+                else:
+                    entropy_coef_end = saved_entropy_end
             if "n_episodes" in files:
-                self.n_episodes = int(np.asarray(data["n_episodes"]).item())
+                n_episodes = int(read_scalar("n_episodes", "iu"))
+                if n_episodes <= 0:
+                    raise ValueError("Checkpoint n_episodes must be a positive integer.")
+
+        loaded_theta = theta.copy()
+        loaded_baseline = baseline.copy()
+        self.theta = loaded_theta
+        self.baseline = loaded_baseline
+        self.use_baseline = use_baseline
+        self.lr_policy = lr_policy
+        self.lr_baseline = lr_baseline
+        self.gamma = gamma
+        self.entropy_coef = entropy_coef
+        self.entropy_coef_end = entropy_coef_end
+        self.n_episodes = n_episodes
