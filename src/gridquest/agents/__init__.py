@@ -13,6 +13,7 @@ from gridquest.agents.base import (
     validate_policy,
     validate_train_metrics,
 )
+from gridquest.agents.reinforce import ReinforceAgent
 
 __all__ = [
     "BaseAgent",
@@ -21,6 +22,7 @@ __all__ = [
     "ExperimentConfig",
     "N_ACTIONS",
     "N_STATES",
+    "ReinforceAgent",
     "TRAIN_SEEDS",
     "make_eval_seed",
     "make_rng",
