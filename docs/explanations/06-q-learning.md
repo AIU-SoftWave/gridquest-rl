@@ -23,12 +23,12 @@ flowchart LR
 
 ---
 
-## 2. State & Action Representation: The `(288, 4)` Q-Table (`q_learning.py`)
+## 2. State & Action Representation & Optimistic Initialization (`q_learning.py`)
 
 `GridQuestEnv` has `36` grid cells ($6 \times 6$) and `3` collectible coins (`C1`, `C2`, `C3`), giving $36 \times 2^3 = 288$ discrete states and `4` actions:
 
-- `self.q_table` is a dense `float64` NumPy matrix of shape `(288, 4)`, initialized to all `0.0`.
-- Each entry `q_table[s, a]` estimates the **expected discounted return** of taking action `a` in state `s` and following the optimal policy afterward.
+- `self.q_table` is a dense `float64` NumPy matrix of shape `(288, 4)`.
+- **Why Optimistic Initialization (`q_init = 15.0`) Matters:** Under $\gamma = 0.99$, the global optimum collects all three coins (`C2 -> C3 -> C1 -> G`, return **`15.40`** in **`18` steps**), whereas skipping `C1=(0, 4)` yields a tempting 2-coin local optimum (`14.00` in `10` steps). Initializing `q_table` to `15.0` encourages systematic exploration of the 8-step detour to `C1` before greedy exploitation locks onto the shorter 2-coin path.
 - Hyperparameters are validated in `_validate_hyperparams()` both during `__init__()` and whenever overrides are passed to `train()`.
 
 ---
@@ -54,7 +54,7 @@ def update(
 Why each line matters:
 1. **Off-Policy Target (`np.max(self.q_table[next_state])`):** Even when the behavior policy takes random exploratory moves, the target always bootstraps from the **highest-valued** action at `next_state`.
 2. **`terminated` vs. `truncated`:** When `terminated=True` (reaching the Goal or falling into a Hazard), the episode truly ended so `best_next = 0.0`. When `truncated=True` (hitting the 60-step horizon), future value still exists so bootstrapping remains active.
-3. **TD Error ($\delta_t$) & Step Size ($\alpha$):** `td_error` measures the surprise between the observed target and our old estimate; `alpha` (`0.50`) controls how fast `q_table[state, action]` moves toward that target.
+3. **TD Error ($\delta_t$) & Step Size ($\alpha$):** `td_error` measures the surprise between the observed target and our old estimate; `alpha` (`0.20`) controls how fast `q_table[state, action]` moves toward that target.
 
 ---
 
@@ -78,17 +78,17 @@ def select_action(
     return int(gen.choice(candidates))
 ```
 
-- **Exponential $\epsilon$-Decay:** Starts at $\epsilon_0 = 1.0$ (pure exploration) and decays after every episode via $\epsilon_{k+1} = \max(\epsilon_{\text{end}}, \epsilon_k \cdot \lambda_\epsilon)$ down to $\epsilon_{\text{end}} = 0.05$.
-- **Random Tie-Breaking During Training (`greedy=False`):** When multiple actions share `max_q` (such as all `0.0` at the start of training), `gen.choice(candidates)` breaks ties uniformly instead of always biasing toward action `0` (`UP`).
+- **Slow Exponential $\epsilon$-Decay:** Starts at $\epsilon_0 = 1.0$ and decays after every episode via $\epsilon_{k+1} = \max(\epsilon_{\text{end}}, \epsilon_k \cdot \lambda_\epsilon)$ with $\lambda_\epsilon = 0.9985$ over `5,000` episodes down to $\epsilon_{\text{end}} = 0.05$.
+- **Random Tie-Breaking During Training (`greedy=False`):** When multiple actions share `max_q` (such as all `15.0` at initialization), `gen.choice(candidates)` breaks ties uniformly instead of biasing toward action `0` (`UP`).
 - **Deterministic Frozen Evaluation (`greedy=True`):** Uses `int(np.argmax(q))` to satisfy the `BaseAgent` deterministic evaluation contract.
 
 ---
 
 ## 5. Training Loop, Policy Extraction & `.npz` Checkpoints
 
-- **`train(env, seed, **kwargs)`:** Seeds an isolated `np.random.Generator` via `make_rng(seed)`, resets `q_table` to zeros, runs `n_episodes` (`2,500`) on `env`, and returns validated metrics (`train_time_sec`, `convergence_curve`, `episode_returns`, `td_errors`, `epsilons`, `episode_steps`, `success_flags`).
+- **`train(env, seed, **kwargs)`:** Seeds an isolated `np.random.Generator` via `make_rng(seed)`, initializes `q_table` to `q_init`, runs `n_episodes` (`5,000`) on `env`, and returns validated metrics (`train_time_sec`, `convergence_curve`, `episode_returns`, `td_errors`, `epsilons`, `episode_steps`, `success_flags`).
 - **`get_policy()`:** Converts `q_table` into a validated `(288, 4)` row-stochastic one-hot matrix $\pi(a \mid s)$ for unified evaluation and plotting.
-- **`save(path)` / `load(path)`:** Serializes `q_table` and all hyperparameters into a `.npz` archive and restores them with bit-for-bit greedy action parity.
+- **`save(path)` / `load(path)`:** Serializes `q_table` and all hyperparameters (including `q_init`) into a `.npz` archive and restores them with bit-for-bit greedy action parity.
 
 ---
 
@@ -96,16 +96,16 @@ def select_action(
 
 To prevent data leakage from the three robustness shift variants (`variant_start_shift`, `variant_slip_shift`, `variant_reward_shift`), `sweep_td.py` tunes exclusively on `ENV_PRESETS["baseline"]` across the 5 canonical seeds `TRAIN_SEEDS = (42, 101, 202, 303, 404)`:
 
-- **Grid Searched:** $\alpha \in \{0.05, 0.10, 0.20, 0.30, 0.50\} \times \lambda_\epsilon \in \{0.990, 0.995, 0.998\}$ (`15` configurations $\times$ `5` seeds, `2,500` episodes each, $\gamma = 0.99$).
+- **Grid Searched:** $\alpha \in \{0.10, 0.20, 0.30, 0.50\} \times \lambda_\epsilon \in \{0.9985, 0.9990, 0.9995\}$ (`12` configurations $\times$ `5` seeds, `5,000` episodes each, $\gamma = 0.99$, $Q_0 = 15.0$).
 - **Held-Out Evaluation:** After each training run, greedy performance is averaged over `10` episodes seeded via `make_eval_seed(train_seed, ep_idx)`.
 - **Artifacts Saved:** `experiments/sweep_td_results.csv` and `experiments/sweep_td_results.json`.
 
 | Rank | $\alpha$ | $\lambda_\epsilon$ | Greedy Return (Mean $\pm$ Std) | Success Rate | Mean Steps | Last-100 Train Return | Final Mean $|\delta_t|$ |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1 (Selected)** | **0.50** | **0.995** | **14.00 $\pm$ 0.00** | **1.00** | **10.0** | **12.83** | **0.0008** |
-| 2 | 0.10 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.75 | 0.0165 |
-| 3 | 0.30 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.66 | 0.0007 |
-| 4 | 0.20 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.62 | 0.0011 |
-| 5 | 0.30 | 0.990 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.58 | 0.0038 |
+| **1 (Selected)** | **0.20** | **0.9985** | **15.40 $\pm$ 0.00** | **1.00** | **18.0** | **13.77** | **0.0057** |
+| 2 | 0.50 | 0.9985 | 15.40 $\pm$ 0.00 | 1.00 | 18.0 | 13.73 | 0.0006 |
+| 3 | 0.10 | 0.9985 | 15.40 $\pm$ 0.00 | 1.00 | 18.0 | 13.64 | 0.0091 |
+| 4 | 0.20 | 0.9990 | 15.40 $\pm$ 0.00 | 1.00 | 18.0 | 13.59 | 0.0059 |
+| 5 | 0.10 | 0.9990 | 15.40 $\pm$ 0.00 | 1.00 | 18.0 | 13.45 | 0.0093 |
 
-**Why `alpha = 0.50, epsilon_decay = 0.995` won:** All 15 configurations converged to the optimal baseline greedy return (`14.00 +/- 0.00` in `10.0` steps across all 5 seeds); `alpha = 0.50, epsilon_decay = 0.995` recorded the highest late-training stability (`12.83` mean return over the final 100 episodes) and near-zero residual TD error (`0.0008`).
+**Why `alpha = 0.20, epsilon_decay = 0.9985` won:** Every tested configuration escaped the 2-coin `14.00` local optimum and converged to the true 3-coin global optimum (**`15.40 +/- 0.00`** in **`18.0` steps**) across all 5 seeds; `alpha = 0.20, epsilon_decay = 0.9985` achieved the highest late-training stability (`13.77` mean return over the final 100 episodes).

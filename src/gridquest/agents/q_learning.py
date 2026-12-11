@@ -21,6 +21,7 @@ class QLearningAgent(BaseAgent):
         epsilon_end: float,
         epsilon_decay: float,
         n_episodes: int,
+        q_init: float = 15.0,
     ) -> None:
         if not (0.0 < alpha <= 1.0):
             raise ValueError(f"alpha must be in (0.0, 1.0], got {alpha}.")
@@ -32,17 +33,20 @@ class QLearningAgent(BaseAgent):
             raise ValueError(f"epsilon_decay must be in (0.0, 1.0], got {epsilon_decay}.")
         if n_episodes <= 0:
             raise ValueError(f"n_episodes must be positive, got {n_episodes}.")
+        if not np.isfinite(q_init):
+            raise ValueError(f"q_init must be finite, got {q_init}.")
 
     def __init__(
         self,
         n_states: int = N_STATES,
         n_actions: int = N_ACTIONS,
-        alpha: float = 0.5,
+        alpha: float = 0.2,
         gamma: float = 0.99,
         epsilon_start: float = 1.0,
         epsilon_end: float = 0.05,
-        epsilon_decay: float = 0.995,
-        n_episodes: int = 2500,
+        epsilon_decay: float = 0.9985,
+        n_episodes: int = 5000,
+        q_init: float = 15.0,
     ) -> None:
         if n_states <= 0 or n_actions <= 0:
             raise ValueError("n_states and n_actions must be positive.")
@@ -53,6 +57,7 @@ class QLearningAgent(BaseAgent):
             epsilon_end=epsilon_end,
             epsilon_decay=epsilon_decay,
             n_episodes=n_episodes,
+            q_init=q_init,
         )
 
         self.n_states = n_states
@@ -64,7 +69,8 @@ class QLearningAgent(BaseAgent):
         self.epsilon_decay = float(epsilon_decay)
         self.epsilon = float(epsilon_start)
         self.n_episodes = int(n_episodes)
-        self.q_table = np.zeros((n_states, n_actions), dtype=np.float64)
+        self.q_init = float(q_init)
+        self.q_table = np.full((n_states, n_actions), self.q_init, dtype=np.float64)
         self._rng = make_rng(0)
 
     def select_action(
@@ -106,6 +112,7 @@ class QLearningAgent(BaseAgent):
         epsilon_start = float(kwargs.get("epsilon_start", self.epsilon_start))
         epsilon_end = float(kwargs.get("epsilon_end", self.epsilon_end))
         epsilon_decay = float(kwargs.get("epsilon_decay", self.epsilon_decay))
+        q_init = float(kwargs.get("q_init", self.q_init))
 
         self._validate_hyperparams(
             alpha=alpha,
@@ -114,6 +121,7 @@ class QLearningAgent(BaseAgent):
             epsilon_end=epsilon_end,
             epsilon_decay=epsilon_decay,
             n_episodes=n_episodes,
+            q_init=q_init,
         )
 
         self.n_episodes = n_episodes
@@ -123,7 +131,8 @@ class QLearningAgent(BaseAgent):
         self.epsilon_end = epsilon_end
         self.epsilon_decay = epsilon_decay
         self.epsilon = epsilon_start
-        self.q_table = np.zeros((self.n_states, self.n_actions), dtype=np.float64)
+        self.q_init = q_init
+        self.q_table = np.full((self.n_states, self.n_actions), self.q_init, dtype=np.float64)
         self._rng = make_rng(seed)
 
         episode_returns: list[float] = []
@@ -194,6 +203,7 @@ class QLearningAgent(BaseAgent):
             epsilon_end=np.array(self.epsilon_end, dtype=np.float64),
             epsilon_decay=np.array(self.epsilon_decay, dtype=np.float64),
             n_episodes=np.array(self.n_episodes, dtype=np.int64),
+            q_init=np.array(self.q_init, dtype=np.float64),
         )
 
     def load(self, path: Path) -> None:
@@ -209,3 +219,4 @@ class QLearningAgent(BaseAgent):
             self.epsilon_end = float(data["epsilon_end"])
             self.epsilon_decay = float(data["epsilon_decay"])
             self.n_episodes = int(data["n_episodes"])
+            self.q_init = float(data["q_init"]) if "q_init" in data else 0.0

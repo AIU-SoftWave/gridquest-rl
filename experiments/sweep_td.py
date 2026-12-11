@@ -44,12 +44,13 @@ def evaluate_greedy_baseline(
 
 
 def run_sweep(
-    alphas: tuple[float, ...] = (0.05, 0.1, 0.2, 0.3, 0.5),
-    epsilon_decays: tuple[float, ...] = (0.99, 0.995, 0.998),
+    alphas: tuple[float, ...] = (0.1, 0.2, 0.3, 0.5),
+    epsilon_decays: tuple[float, ...] = (0.9985, 0.999, 0.9995),
     gamma: float = 0.99,
     epsilon_start: float = 1.0,
     epsilon_end: float = 0.05,
-    n_episodes: int = 2500,
+    n_episodes: int = 5000,
+    q_init: float = 15.0,
     output_dir: Path = Path("experiments"),
 ) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
@@ -72,6 +73,7 @@ def run_sweep(
                     epsilon_end=epsilon_end,
                     epsilon_decay=eps_decay,
                     n_episodes=n_episodes,
+                    q_init=q_init,
                 )
                 metrics = agent.train(env, seed=seed)
                 g_ret, g_succ, g_steps = evaluate_greedy_baseline(agent, train_seed=seed)
@@ -88,6 +90,7 @@ def run_sweep(
                     "alpha": alpha,
                     "epsilon_decay": eps_decay,
                     "gamma": gamma,
+                    "q_init": q_init,
                     "n_episodes": n_episodes,
                     "seeds": list(TRAIN_SEEDS),
                     "mean_greedy_return": float(np.mean(greedy_returns)),
@@ -120,6 +123,7 @@ def run_sweep(
         "alpha",
         "epsilon_decay",
         "gamma",
+        "q_init",
         "n_episodes",
         "mean_greedy_return",
         "std_greedy_return",
@@ -149,7 +153,7 @@ def main() -> None:
     for row in results:
         ret_str = f"{row['mean_greedy_return']:.2f}+/-{row['std_greedy_return']:.2f}"
         print(
-            f"{row['alpha']:>6.2f} | {row['epsilon_decay']:>7.3f} | {ret_str:>13} | "
+            f"{row['alpha']:>6.2f} | {row['epsilon_decay']:>7.4f} | {ret_str:>13} | "
             f"{row['success_rate']:>5.2f} | {row['mean_steps']:>5.1f} | "
             f"{row['mean_last100_train_return']:>9.2f} | "
             f"{row['mean_final_td_error']:>7.4f} | {row['mean_train_time_sec']:>7.3f}"
