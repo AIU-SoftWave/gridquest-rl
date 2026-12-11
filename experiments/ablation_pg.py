@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -346,14 +347,44 @@ def print_summary(summary: dict[str, Any]) -> None:
     print(f"\n  {summary['measurement_note']}")
 
 
-def _prepare_output_dir(output_dir: Path) -> None:
-    """Create the output directory, failing clearly on invalid paths."""
-    if output_dir.exists() and not output_dir.is_dir():
+def _is_within(path: Path, root: Path) -> bool:
+    """Return whether ``path`` is a descendant of ``root``."""
+    return root in path.parents
+
+
+def _prepare_output_dir(output_dir: Path) -> Path:
+    """Validate and create an output directory under the project or temp root."""
+    if ".." in output_dir.parts:
+        raise SystemExit(f"--output-dir must not contain parent traversal: {output_dir}")
+    try:
+        resolved_output_dir = output_dir.resolve()
+        project_root = Path(__file__).resolve().parents[1]
+        temp_root = Path(tempfile.gettempdir()).resolve()
+    except (OSError, RuntimeError) as exc:
+        raise SystemExit(f"Cannot resolve --output-dir {output_dir}: {exc}") from exc
+
+    allowed_roots = (project_root, temp_root)
+    if not any(_is_within(resolved_output_dir, root) for root in allowed_roots):
+        raise SystemExit(
+            "--output-dir must resolve inside the project directory or system "
+            f"temporary directory: {output_dir}"
+        )
+    if resolved_output_dir.exists() and not resolved_output_dir.is_dir():
         raise SystemExit(f"--output-dir exists and is not a directory: {output_dir}")
     try:
-        output_dir.mkdir(parents=True, exist_ok=True)
+        resolved_output_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise SystemExit(f"Cannot create --output-dir {output_dir}: {exc}") from exc
+    try:
+        resolved_output_dir = resolved_output_dir.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise SystemExit(f"Cannot resolve --output-dir {output_dir}: {exc}") from exc
+    if not any(_is_within(resolved_output_dir, root) for root in allowed_roots):
+        raise SystemExit(
+            "--output-dir resolved outside the project directory and system "
+            f"temporary directory: {output_dir}"
+        )
+    return resolved_output_dir
 
 
 def main() -> int:
@@ -376,8 +407,7 @@ def main() -> int:
     templates = build_agent_templates(agent_factory)
     verify_fairness(templates)
 
-    output_dir = args.output_dir
-    _prepare_output_dir(output_dir)
+    output_dir = _prepare_output_dir(args.output_dir)
 
     print(
         f"Running baseline-env ablation: {list(CONDITIONS)} | "

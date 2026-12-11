@@ -408,8 +408,9 @@ def test_training_stays_finite_for_long_repeated_state_episodes() -> None:
 
 
 def test_training_rejects_unknown_kwargs() -> None:
+    agent = ReinforceAgent(n_episodes=1)
     with pytest.raises(TypeError, match="Unexpected keyword"):
-        ReinforceAgent(n_episodes=1).train(_baseline_env(), seed=0, nonsense=True)
+        agent.train(_baseline_env(), seed=0, nonsense=True)
 
 
 @pytest.mark.parametrize("seed", TRAIN_SEEDS)
@@ -476,8 +477,9 @@ def test_save_load_preserves_disabled_entropy_schedule(tmp_path: Path) -> None:
 
 
 def test_save_rejects_non_npz_path(tmp_path: Path) -> None:
+    agent = ReinforceAgent()
     with pytest.raises(ValueError, match=r"\.npz"):
-        ReinforceAgent().save(tmp_path / "reinforce.pt")
+        agent.save(tmp_path / "reinforce.pt")
 
 
 def test_load_rejects_invalid_checkpoints(tmp_path: Path) -> None:

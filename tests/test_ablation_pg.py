@@ -7,6 +7,7 @@ loaded directly from its file path.
 from __future__ import annotations
 
 import importlib.util
+import tempfile
 from pathlib import Path
 from types import ModuleType
 
@@ -18,13 +19,55 @@ _SCRIPT_PATH = Path(__file__).resolve().parents[1] / "experiments" / "ablation_p
 
 def _load_ablation_module() -> ModuleType:
     spec = importlib.util.spec_from_file_location("ablation_pg", _SCRIPT_PATH)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 ablation = _load_ablation_module()
+
+
+def test_prepare_output_dir_accepts_a_temporary_directory(tmp_path: Path) -> None:
+    output_dir = tmp_path / "nested" / "ablation_smoke"
+
+    prepared_dir = ablation._prepare_output_dir(output_dir)
+
+    assert prepared_dir == output_dir.resolve()
+    assert prepared_dir.is_dir()
+
+
+def test_prepare_output_dir_rejects_system_temporary_directory() -> None:
+    output_dir = Path(tempfile.gettempdir()).resolve()
+
+    with pytest.raises(SystemExit, match="must resolve inside"):
+        ablation._prepare_output_dir(output_dir)
+
+
+def test_prepare_output_dir_rejects_project_root() -> None:
+    output_dir = Path(__file__).resolve().parents[1]
+
+    with pytest.raises(SystemExit, match="must resolve inside"):
+        ablation._prepare_output_dir(output_dir)
+
+
+def test_prepare_output_dir_rejects_parent_traversal(tmp_path: Path) -> None:
+    output_dir = tmp_path / ".." / "outside"
+
+    with pytest.raises(SystemExit, match="parent traversal"):
+        ablation._prepare_output_dir(output_dir)
+
+
+def test_prepare_output_dir_rejects_symlink_escape(tmp_path: Path) -> None:
+    output_dir = tmp_path / "outside"
+    try:
+        output_dir.symlink_to(Path("/etc"), target_is_directory=True)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"Cannot create symlinks in this environment: {exc}")
+
+    with pytest.raises(SystemExit, match="must resolve inside"):
+        ablation._prepare_output_dir(output_dir)
 
 
 def test_run_experiment_uses_a_fresh_agent_for_every_condition_and_seed() -> None:

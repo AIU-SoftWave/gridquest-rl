@@ -244,21 +244,10 @@ class ReinforceAgent(BaseAgent):
 
         return grad_theta
 
-    # ------------------------------------------------------------------
-    # BaseAgent contract
-    # ------------------------------------------------------------------
-    def train(self, env: GridQuestEnv, seed: int, **kwargs: Any) -> dict[str, Any]:
-        """Train on ``env`` with a full-episode REINFORCE update.
-
-        Supported keyword overrides: ``n_episodes``, ``lr_policy``,
-        ``lr_baseline``, ``gamma``, ``entropy_coef``, ``entropy_coef_end``, and
-        ``use_baseline``.
-
-        The entropy coefficient follows
-        :meth:`_entropy_coef_at`: it anneals linearly from ``entropy_coef`` to
-        ``entropy_coef_end`` across the requested episode budget, or stays fixed
-        when ``entropy_coef_end`` is ``None``.
-        """
+    def _resolve_training_parameters(
+        self, kwargs: dict[str, Any]
+    ) -> tuple[int, float, float, float, float, float | None, bool]:
+        """Pop supported training overrides and validate the resolved values."""
         n_episodes = int(kwargs.pop("n_episodes", self.n_episodes))
         lr_policy = float(kwargs.pop("lr_policy", self.lr_policy))
         lr_baseline = float(kwargs.pop("lr_baseline", self.lr_baseline))
@@ -292,6 +281,110 @@ class ReinforceAgent(BaseAgent):
                 "entropy_coef_end must be None or a non-negative finite number, "
                 f"got {entropy_coef_end!r}."
             )
+        return (
+            n_episodes,
+            lr_policy,
+            lr_baseline,
+            gamma,
+            entropy_coef,
+            entropy_coef_end,
+            use_baseline,
+        )
+
+    def _collect_episode(
+        self,
+        env: GridQuestEnv,
+        rng: np.random.Generator,
+        seed: int,
+        episode_idx: int,
+    ) -> tuple[list[int], list[int], list[float], list[float]]:
+        """Collect states, actions, rewards, and entropies for one episode."""
+        # Seed the environment's private RNG once, then let it advance.
+        state, _ = env.reset(seed=seed if episode_idx == 0 else None)
+
+        states: list[int] = []
+        actions: list[int] = []
+        rewards: list[float] = []
+        step_entropies: list[float] = []
+
+        done = False
+        while not done:
+            probs = self._softmax(self.theta[state])
+            action = int(rng.choice(N_ACTIONS, p=probs))
+
+            states.append(int(state))
+            actions.append(action)
+            step_entropies.append(self._entropy(probs))
+
+            state, reward, terminated, truncated, _ = env.step(action)
+            rewards.append(float(reward))
+            done = bool(terminated or truncated)
+
+        return states, actions, rewards, step_entropies
+
+    def _train_episode(
+        self,
+        env: GridQuestEnv,
+        rng: np.random.Generator,
+        seed: int,
+        episode_idx: int,
+        n_episodes: int,
+        lr_policy: float,
+        lr_baseline: float,
+        gamma: float,
+        entropy_coef: float,
+        entropy_coef_end: float | None,
+        use_baseline: bool,
+    ) -> tuple[float, float]:
+        """Collect one episode, apply its policy update, and return its metrics."""
+        entropy_coef_t = self._entropy_coef_at(
+            episode_idx, n_episodes, entropy_coef, entropy_coef_end
+        )
+        states, actions, rewards, step_entropies = self._collect_episode(
+            env, rng, seed, episode_idx
+        )
+        returns = self._discounted_returns(rewards, gamma)
+        grad_theta = self._episode_gradients(
+            states,
+            actions,
+            returns,
+            gamma=gamma,
+            lr_baseline=lr_baseline,
+            entropy_coef=entropy_coef_t,
+            use_baseline=use_baseline,
+        )
+
+        self.theta += lr_policy * grad_theta
+        np.clip(self.theta, -_LOGIT_CLIP, _LOGIT_CLIP, out=self.theta)
+
+        episode_return = float(np.sum(rewards))
+        episode_entropy = float(np.mean(step_entropies)) if step_entropies else 0.0
+        return episode_return, episode_entropy
+
+    # ------------------------------------------------------------------
+    # BaseAgent contract
+    # ------------------------------------------------------------------
+    def train(self, env: GridQuestEnv, seed: int, **kwargs: Any) -> dict[str, Any]:
+        """Train on ``env`` with a full-episode REINFORCE update.
+
+        Supported keyword overrides: ``n_episodes``, ``lr_policy``,
+        ``lr_baseline``, ``gamma``, ``entropy_coef``, ``entropy_coef_end``, and
+        ``use_baseline``.
+
+        The entropy coefficient follows
+        :meth:`_entropy_coef_at`: it anneals linearly from ``entropy_coef`` to
+        ``entropy_coef_end`` across the requested episode budget, or stays fixed
+        when ``entropy_coef_end`` is ``None``.
+        """
+        (
+            n_episodes,
+            lr_policy,
+            lr_baseline,
+            gamma,
+            entropy_coef,
+            entropy_coef_end,
+            use_baseline,
+        ) = self._resolve_training_parameters(kwargs)
 
         rng = make_rng(seed)
         start_time = time.perf_counter()
@@ -299,48 +392,21 @@ class ReinforceAgent(BaseAgent):
         episode_entropies: list[float] = []
 
         for episode_idx in range(n_episodes):
-            entropy_coef_t = self._entropy_coef_at(
-                episode_idx, n_episodes, entropy_coef, entropy_coef_end
+            episode_return, episode_entropy = self._train_episode(
+                env,
+                rng,
+                seed,
+                episode_idx,
+                n_episodes,
+                lr_policy,
+                lr_baseline,
+                gamma,
+                entropy_coef,
+                entropy_coef_end,
+                use_baseline,
             )
-            # Seed the environment's private RNG once, then let it advance.
-            state, _ = env.reset(seed=seed if episode_idx == 0 else None)
-
-            states: list[int] = []
-            actions: list[int] = []
-            rewards: list[float] = []
-            step_entropies: list[float] = []
-
-            done = False
-            while not done:
-                probs = self._softmax(self.theta[state])
-                action = int(rng.choice(N_ACTIONS, p=probs))
-
-                states.append(int(state))
-                actions.append(action)
-                step_entropies.append(self._entropy(probs))
-
-                state, reward, terminated, truncated, _ = env.step(action)
-                rewards.append(float(reward))
-                done = bool(terminated or truncated)
-
-            returns = self._discounted_returns(rewards, gamma)
-            grad_theta = self._episode_gradients(
-                states,
-                actions,
-                returns,
-                gamma=gamma,
-                lr_baseline=lr_baseline,
-                entropy_coef=entropy_coef_t,
-                use_baseline=use_baseline,
-            )
-
-            self.theta += lr_policy * grad_theta
-            np.clip(self.theta, -_LOGIT_CLIP, _LOGIT_CLIP, out=self.theta)
-
-            episode_returns.append(float(np.sum(rewards)))
-            episode_entropies.append(
-                float(np.mean(step_entropies)) if step_entropies else 0.0
-            )
+            episode_returns.append(episode_return)
+            episode_entropies.append(episode_entropy)
 
         elapsed = float(time.perf_counter() - start_time)
         metrics: dict[str, Any] = {
