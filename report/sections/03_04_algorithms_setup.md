@@ -1,4 +1,4 @@
-# Sections 3–4: Algorithms, Architecture & Experimental Setup
+﻿# Sections 3–4: Algorithms, Architecture & Experimental Setup
 
 ---
 
@@ -32,11 +32,11 @@ $$Q(s_t, a_t) \leftarrow Q(s_t, a_t) + \alpha \, \delta_t$$
 
 Note that bootstrapping is zeroed out strictly on true environment termination (`terminated=True`, i.e., reaching the goal or hitting a hazard), while horizon truncation (`truncated=True` at `max_steps = 60`) preserves the bootstrap term.
 
-**Exploration Strategy ($\epsilon$-Greedy with Exponential Decay).** During training, the behavior policy selects a uniformly random action with probability $\epsilon_k$ and the greedy action $\arg\max_a Q(s_t, a)$ (with deterministic tie-breaking) with probability $1 - \epsilon_k$. After each episode $k$, $\epsilon_k$ decays exponentially toward a floor $\epsilon_{\text{end}}$:
+**Exploration Strategy ($\epsilon$-Greedy with Exponential Decay).** During training, the behavior policy selects a uniformly random action with probability $\epsilon_k$ and a uniformly tie-broken greedy action from $\arg\max_a Q(s_t, a)$ with probability $1 - \epsilon_k$. After each episode $k$, $\epsilon_k$ decays exponentially toward a floor $\epsilon_{\text{end}}$:
 
 $$\epsilon_{k+1} = \max\left(\epsilon_{\text{end}},\; \epsilon_k \cdot \lambda_\epsilon\right), \quad \epsilon_0 = 1.0.$$
 
-**Frozen Evaluation Policy.** Once training completes, exploration is disabled ($\epsilon = 0$) and the frozen deterministic policy $\pi(a \mid s) \in \{0, 1\}^{288 \times 4}$ assigns probability $1.0$ to $\arg\max_a Q(s, a)$ for every state $s \in \mathcal{S}$ and $0.0$ to all other actions.
+**Frozen Evaluation Policy.** Once training completes, exploration is disabled ($\epsilon = 0$) and the frozen deterministic policy $\pi(a \mid s) \in \{0, 1\}^{288 \times 4}$ assigns probability $1.0$ to $\arg\max_a Q(s, a)$ (deterministic tie-break) for every state $s \in \mathcal{S}$ and $0.0$ to all other actions.
 
 ---
 
@@ -57,7 +57,7 @@ To guarantee fair comparison and interchangeable evaluation across DP, TD, and P
 | Interface Method | Contract & Guarantees |
 | :--- | :--- |
 | `train(env, seed, **kwargs)` | Trains solely on the `baseline` preset using `make_rng(seed)` and returns a validated metrics dictionary containing `train_time_sec`, `convergence_curve`, and algorithm-specific diagnostics (e.g., per-episode `episode_returns`, `td_errors`, `epsilons`). |
-| `select_action(state, greedy, rng)` | When `greedy=True`, deterministically selects `int(np.argmax(...))` for bit-for-bit reproducible frozen evaluation; when `greedy=False`, samples stochastically using `rng`. |
+| `select_action(state, greedy, rng)` | When `greedy=True`, deterministically selects `int(np.argmax(...))` for bit-for-bit reproducible frozen evaluation; when `greedy=False`, samples stochastically using `rng` (with uniform tie-breaking among equal-max Q-values). |
 | `get_policy()` | Returns a validated `(288, 4)` row-stochastic NumPy array representing $\pi(a \mid s)$ across all 288 states (including unreachable wall/terminal rows). |
 | `save(path)` / `load(path)` | Persists and restores frozen parameters to `.npz` checkpoints with exact bit-for-bit greedy action parity. |
 
@@ -71,27 +71,27 @@ For **Q-Learning** (`src/gridquest/agents/q_learning.py`), `QLearningAgent` is i
 
 ### 4.3 TD (Q-Learning) Hyperparameter Sweep & Final Configuration
 
-We performed a baseline-only grid search (`experiments/sweep_td.py`) over learning rate $\alpha \in \{0.05, 0.10, 0.20, 0.30, 0.50\}$ and exponential decay factor $\lambda_\epsilon \in \{0.990, 0.995, 0.998\}$ (15 configurations $\times$ 5 `TRAIN_SEEDS`, with $\gamma = 0.95$, $\epsilon_{\text{start}} = 1.0$, $\epsilon_{\text{end}} = 0.05$, and $2{,}500$ episodes per seed). Full sweep logs are archived in `experiments/sweep_td_results.csv` and `experiments/sweep_td_results.json`.
+We performed a baseline-only grid search (`experiments/sweep_td.py`) over learning rate $\alpha \in \{0.05, 0.10, 0.20, 0.30, 0.50\}$ and exponential decay factor $\lambda_\epsilon \in \{0.990, 0.995, 0.998\}$ (15 configurations $\times$ 5 `TRAIN_SEEDS`, with $\gamma = 0.99$, $\epsilon_{\text{start}} = 1.0$, $\epsilon_{\text{end}} = 0.05$, and $2{,}500$ episodes per seed). Full sweep logs are archived in `experiments/sweep_td_results.csv` and `experiments/sweep_td_results.json`.
 
-**Top Sweep Configurations (Baseline, 5-Seed Mean):**
+**Top Sweep Configurations (Baseline, 5-Seed Mean, $\gamma = 0.99$):**
 
 | Rank | $\alpha$ | $\lambda_\epsilon$ | Greedy Return (Mean $\pm$ Std) | Success Rate | Mean Steps | Last-100 Train Return | Final Mean $|\delta_t|$ | Train Time (s) |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1 (Selected)** | **0.20** | **0.995** | **14.00 $\pm$ 0.00** | **1.00** | **10.0** | **12.84** | **0.0018** | **0.530** |
-| 2 | 0.20 | 0.998 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.69 | 0.0008 | 0.591 |
-| 3 | 0.50 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.67 | 0.0023 | 0.189 |
-| 4 | 0.05 | 0.990 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.64 | 0.0932 | 0.211 |
-| 5 | 0.10 | 0.990 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.61 | 0.0237 | 0.551 |
-| 15 (Worst) | 0.30 | 0.995 | 13.92 $\pm$ 0.16 | 1.00 | 10.4 | 12.60 | 0.0002 | 0.544 |
+| **1 (Selected)** | **0.50** | **0.995** | **14.00 $\pm$ 0.00** | **1.00** | **10.0** | **12.83** | **0.0008** | **0.569** |
+| 2 | 0.10 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.75 | 0.0165 | 1.619 |
+| 3 | 0.30 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.66 | 0.0007 | 0.594 |
+| 4 | 0.20 | 0.995 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.62 | 0.0011 | 0.632 |
+| 5 | 0.30 | 0.990 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.58 | 0.0038 | 0.618 |
+| 15 (Worst) | 0.05 | 0.998 | 14.00 $\pm$ 0.00 | 1.00 | 10.0 | 12.24 | 0.0288 | 0.589 |
 
-**Selection Rationale:** 14 of 15 configurations converged to the optimal deterministic baseline greedy return (`14.00 +/- 0.00` in `10.0` steps across all 5 seeds). We selected **`alpha = 0.20`, `epsilon_decay = 0.995`** because it achieved the highest late-training stability (`12.84` mean return over the final 100 training episodes) while keeping the final mean absolute TD error low (`0.0018`), avoiding both the slow value convergence of $\alpha = 0.05$ (`td_err = 0.0932`) and the occasional suboptimal path variance seen at $\alpha = 0.30$.
+**Selection Rationale:** All 15 configurations converged to the optimal deterministic baseline greedy return (`14.00 +/- 0.00` in `10.0` steps across all 5 seeds). We selected **`alpha = 0.50`, `epsilon_decay = 0.995`** because it achieved the highest late-training stability (`12.83` mean return over the final 100 training episodes) while driving the final mean absolute TD error down to `0.0008`.
 
 ### 4.4 Consolidated Hyperparameter Summary
 
 | Parameter | DP (Value Iteration) | TD (Q-Learning) | PG (Softmax REINFORCE) |
 | :--- | :---: | :---: | :---: |
-| Discount factor ($\gamma$) | *TBD (`@yomnaElmenawy`)* | `0.95` | *TBD (`@Mostafa-abozead`)* |
-| Learning rate ($\alpha$) | N/A | `0.20` | *TBD (`@Mostafa-abozead`)* |
+| Discount factor ($\gamma$) | `0.99` | `0.99` | `0.99` |
+| Learning rate ($\alpha$) | N/A | `0.50` | *TBD (`@Mostafa-abozead`)* |
 | Exploration schedule | N/A (Model-based) | $\epsilon$: `1.0` $\to$ `0.05`, decay `0.995`/ep | Softmax $\pi_\theta(a \mid s)$ |
 | Training budget | *TBD (`@yomnaElmenawy`)* | `2,500` episodes / seed | *TBD (`@Mostafa-abozead`)* |
 | Training seeds | Deterministic | `(42, 101, 202, 303, 404)` | `(42, 101, 202, 303, 404)` |
