@@ -132,8 +132,13 @@ class ReinforceAgent(BaseAgent):
         """
         values = np.asarray(logits, dtype=np.float64)
         shifted = values - np.max(values, axis=-1, keepdims=True)
-        exp_values = np.exp(shifted)
-        return exp_values / np.sum(exp_values, axis=-1, keepdims=True)
+        flat_shifted = shifted.reshape(-1, shifted.shape[-1])
+        flat_probs = np.empty_like(flat_shifted)
+        for row_idx, row in enumerate(flat_shifted):
+            exp_values = [math.exp(float(value)) for value in row]
+            denominator = math.fsum(exp_values)
+            flat_probs[row_idx] = [value / denominator for value in exp_values]
+        return flat_probs.reshape(values.shape)
 
     @staticmethod
     def _sample_action(probs: np.ndarray, random: Callable[[], float]) -> int:
@@ -157,8 +162,10 @@ class ReinforceAgent(BaseAgent):
     def _entropy(probs: np.ndarray) -> float:
         """Return the entropy ``H(pi(.))`` of a probability vector."""
         probabilities = np.asarray(probs, dtype=np.float64)
-        log_probs = np.log(np.clip(probabilities, _LOG_EPS, 1.0))
-        return float(-np.sum(probabilities * log_probs))
+        return -math.fsum(
+            float(probability) * math.log(float(np.clip(probability, _LOG_EPS, 1.0)))
+            for probability in probabilities
+        )
 
     @staticmethod
     def _entropy_coef_at(
@@ -238,8 +245,10 @@ class ReinforceAgent(BaseAgent):
 
         for t, (state_t, action_t) in enumerate(zip(states, actions, strict=True)):
             probs = self._softmax(self.theta[state_t])
-            log_probs = np.log(np.clip(probs, _LOG_EPS, 1.0))
-            entropy = float(-np.sum(probs * log_probs))
+            log_probs = np.asarray(
+                [math.log(float(np.clip(probability, _LOG_EPS, 1.0))) for probability in probs]
+            )
+            entropy = self._entropy(probs)
 
             one_hot = np.zeros(N_ACTIONS, dtype=np.float64)
             one_hot[action_t] = 1.0
