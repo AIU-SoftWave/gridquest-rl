@@ -46,7 +46,7 @@ Ties are broken deterministically toward the lowest action index (`np.argmax`). 
 
 $$Q_0(s, a) = 15.0 \quad \forall s \in \mathcal{S},\; a \in \mathcal{A}.$$
 
-Under $\gamma = 0.99$, the global optimum collects all three coins (`C2 -> C3 -> C1 -> G`, undiscounted return `15.40` in `18` steps), whereas skipping `C1=(0, 4)` produces a 2-coin local optimum (`14.00` in `10` steps). Optimistic initialization encourages systematic exploration of the 8-step detour to `C1` before greedy exploitation settles.
+Under $\gamma = 0.99$, the global optimum collects all three coins (`C2 -> C3 -> C1 -> G`, undiscounted return `15.40` in `18` steps, $V^*(s_0) = 13.570462$), whereas skipping `C1=(0, 4)` produces a 2-coin local optimum (undiscounted return `14.00` in `10` steps, discounted value $12.987554$). Optimistic initialization encourages systematic exploration of the 8-step detour to `C1` before greedy exploitation settles.
 
 **TD Update Rule.** After executing action $a_t$ in state $s_t$, observing reward $r_t$ and next state $s_{t+1}$ (with terminal indicator $\mathbb{I}_{\text{term}}$), the TD target $y_t$, TD error $\delta_t$, and table update are:
 
