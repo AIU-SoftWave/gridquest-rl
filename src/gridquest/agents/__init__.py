@@ -13,7 +13,9 @@ from gridquest.agents.base import (
     validate_policy,
     validate_train_metrics,
 )
+from gridquest.agents.q_learning import QLearningAgent
 from gridquest.agents.reinforce import ReinforceAgent
+from gridquest.agents.value_iteration import ValueIterationAgent
 
 __all__ = [
     "BaseAgent",
@@ -22,8 +24,10 @@ __all__ = [
     "ExperimentConfig",
     "N_ACTIONS",
     "N_STATES",
+    "QLearningAgent",
     "ReinforceAgent",
     "TRAIN_SEEDS",
+    "ValueIterationAgent",
     "make_eval_seed",
     "make_rng",
     "validate_policy",
