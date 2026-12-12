@@ -79,10 +79,18 @@ def _style_axes(ax: Axes) -> None:
     ax.set_axisbelow(True)
 
 
+_AGENT_KEY_ALIASES: dict[str, str] = {
+    "dp": "value_iteration",
+    "td": "q_learning",
+    "pg": "reinforce",
+}
+
+
 def _agent_color(name: str, index: int) -> str:
     """Known agents keep their slot; unknown names take the next free slot in order."""
-    if name in AGENT_COLORS:
-        return AGENT_COLORS[name]
+    canonical = _AGENT_KEY_ALIASES.get(name, name)
+    if canonical in AGENT_COLORS:
+        return AGENT_COLORS[canonical]
     return SERIES_COLORS[(len(AGENT_COLORS) + index) % len(SERIES_COLORS)]
 
 
@@ -277,11 +285,14 @@ def plot_learning_curves(
     ylabel: str = "episode return",
     title: str = "Learning curves (mean ± std over seeds)",
     ax: Axes | None = None,
+    reference_value: float | None = None,
+    reference_label: str | None = None,
 ) -> tuple[Figure, Axes]:
     """One line per agent: ``curves[name]`` has shape ``(n_seeds, n_points)``.
 
     ``smooth > 1`` applies a trailing moving average per seed before averaging.
-    The shaded band is mean +/- std across seeds.
+    The shaded band is mean +/- std across seeds. Optional ``reference_value``
+    adds a horizontal dashed reference line (e.g., DP optimal baseline return).
     """
     if not curves:
         raise ValueError("curves must contain at least one agent.")
@@ -313,11 +324,21 @@ def plot_learning_curves(
                 color=TEXT_PRIMARY,
             )
 
+    if reference_value is not None:
+        ax.axhline(
+            reference_value,
+            color=AGENT_COLORS["value_iteration"],
+            linestyle="--",
+            linewidth=1.6,
+            label=reference_label or f"DP optimal ({reference_value:.2f})",
+            zorder=3,
+        )
+
     _style_axes(ax)
     ax.set_xlabel(xlabel, color=TEXT_SECONDARY)
     ax.set_ylabel(ylabel, color=TEXT_SECONDARY)
     ax.set_title(title, color=TEXT_PRIMARY, loc="left")
-    if len(curves) >= 2:
+    if len(curves) >= 2 or reference_value is not None:
         ax.legend(frameon=False, labelcolor=TEXT_PRIMARY)
     return fig, ax
 
