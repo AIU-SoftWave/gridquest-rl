@@ -26,7 +26,7 @@ digraph GridQuestTransitions {
         arrowsize=0.7
     ];
 
-    s0 [label="s0: (3,3)\nmask = 010 (C2)"];
+    local [label="local: (3,3)\nmask = 010 (C2)"];
     s1 [label="s1: (4,3)\nmask = 110 (C2, C3)"];
     s2 [label="s2: (4,4)\nmask = 110 (bottleneck)"];
     s3 [label="s3: (4,5)\nmask = 110"];
@@ -34,12 +34,12 @@ digraph GridQuestTransitions {
     h3 [label="H3 = (5,4)\nTERMINAL hazard", fillcolor="#FEE2E2", color="#EF4444", fontcolor="#7F1D1D"];
     g  [label="G = (5,5)\nTERMINAL success", fillcolor="#D1FAE5", color="#10B981", fontcolor="#065F46"];
 
-    s0 -> s1 [label="DOWN\np = 1.0 | r = +2.8\ncollect C3 (bit 2: 0->1)"];
+    local -> s1 [label="DOWN\np = 1.0 | r = +2.8\ncollect C3 (bit 2: 0->1)"];
     s1 -> s2 [label="RIGHT\np = 1.0 | r = -0.2"];
     s2 -> s3 [label="RIGHT\np = 1.0 / 0.75 | r = -0.2", weight=10];
     s2 -> h2 [label="slip UP\np = 0.125 | r = -10.2", color="#DC2626", fontcolor="#991B1B", weight=1];
     s2 -> h3 [label="slip DOWN\np = 0.125 | r = -10.2", color="#DC2626", fontcolor="#991B1B", weight=1];
-    s3 -> g  [label="DOWN\np = 1.0 / 0.75 | r = +9.8", color="#059669", fontcolor="#065F46"];
+    s3 -> g  [label="DOWN\np = 1.0 / 0.75 | r = +9.8\nremaining slip 0.25:\n0.125 wall bounce + 0.125 to (4,4)", color="#059669", fontcolor="#065F46"];
 
     { rank=same; s3; h2; h3; }
 }

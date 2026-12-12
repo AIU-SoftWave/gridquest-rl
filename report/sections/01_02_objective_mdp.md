@@ -16,7 +16,7 @@ GridQuest-RL is a 6×6 treasure-hunt gridworld. The agent starts at $S=(0,0)$ in
 
 Figure 1 shows the baseline map, and Table 1 inventories the tile types and their roles.
 
-![Figure 1: GridQuest-RL baseline map](../figures/fig1_gridworld_map.png)
+![](../figures/fig1_gridworld_map.png)
 
 **Figure 1:** The 6×6 GridQuest-RL baseline map. The agent starts at $S=(0,0)$, must reach $G=(5,5)$, and may collect coins $C_1$–$C_3$; walls are impassable, and hazards $H_1$–$H_3$ terminate the episode with a penalty. Row and column indices are zero-based, with $(0,0)$ at the top-left.
 
@@ -47,7 +47,7 @@ $$
 \mathcal{M} = (\mathcal{S}, \mathcal{A}, P, R, \gamma, T_{\max}),
 $$
 
-where $T_{\max}=60$ and the discount factor is fixed at $\gamma=0.99$ for all three agents. The environment itself is undiscounted and supplies only rewards, transitions, and termination flags; $\gamma$ enters the learning objective in Sections 3–5.
+where $T_{\max}=60$ and the discount factor is fixed at $\gamma=0.99$ for all three agents. The environment itself is undiscounted and supplies only rewards, transitions, and termination flags; $\gamma$ enters the learning objective in Sections 3–6.
 
 ### 2.1 State Space
 
@@ -95,14 +95,14 @@ $$
 The transition distribution is
 
 $$
-P(s',\rho\mid s,a) = \sum_{a_{\text{exec}}\in\mathcal{A}} w(a_{\text{exec}}\mid a)\,\mathbb{1}\bigl[f(s,a_{\text{exec}})=(s',\rho)\bigr].
+P(s',\rho\mid s,a) = \sum_{a_{\text{exec}}\in\mathcal{A}} w(a_{\text{exec}}\mid a)\,\mathbf{1}\bigl[f(s,a_{\text{exec}})=(s',\rho)\bigr].
 $$
 
 In the deterministic `baseline`, $p_{\text{slip}}=0$, so each action has one outcome. In `variant_slip_shift`, $p_{\text{slip}}=0.25$, so the intended action has probability 0.75 and each perpendicular action 0.125. If distinct slip branches produce the same $(s',\rho)$—for example, two wall bounces in a corner—`get_transition_model()` merges them by summing their probabilities, so $\sum_{s',\rho}P(s',\rho\mid s,a)=1$ exactly. The model contains all 216 active states and four actions; `step()` and `get_transition_model()` both delegate to the same deterministic helper `_resolve_deterministic_move()`, guaranteeing zero simulator–model drift.
 
 Figure 2 shows the local transition structure around the coin $C_3$, the bottleneck `(4, 4)`, and the goal.
 
-![Figure 2: Local state-transition slice](../figures/fig2_state_transition.png)
+![](../figures/fig2_state_transition.png)
 
 **Figure 2:** Local state-transition slice around $C_3=(4,3)$, the hazard bottleneck `(4,4)`, and the goal $G=(5,5)$. The diagram shows the deterministic baseline transition and the 25% slip branches of `variant_slip_shift`. Entering $C_3$ from `(3,3)` flips bit 2 of the coin mask from 0 to 1 ($010\to110$); from `(4,4)`, a RIGHT intent succeeds with probability 1.0 in baseline or 0.75 under slip, while each perpendicular slip (UP or DOWN) has probability 0.125 and enters $H_2$ or $H_3$ with reward $-10.2$. The diagram is schematic: node placement indicates transition order, while labels give the actual grid coordinates.
 
@@ -112,9 +112,9 @@ The reward is additive and deterministic conditional on the transition:
 
 $$
 R(s,a,s') = r_{\text{step}} +
-\mathbb{1}[(r',c')\in C_{\text{coins}}]\,\mathbb{1}[m_i=0]\,r_{\text{coin}} +
-\mathbb{1}[(r',c')=G]\,r_{\text{goal}} +
-\mathbb{1}[(r',c')\in H]\,r_{\text{hazard}}.
+\mathbf{1}[(r',c')\in C_{\text{coins}}]\,\mathbf{1}[m_i=0]\,r_{\text{coin}} +
+\mathbf{1}[(r',c')=G]\,r_{\text{goal}} +
+\mathbf{1}[(r',c')\in H]\,r_{\text{hazard}}.
 $$
 
 Here $C_{\text{coins}}$ is the set of coin cells and $m_i$ is the bit of the previous mask $m$ associated with the coin at $(r',c')$. In the baseline, $r_{\text{step}}=-0.2$, $r_{\text{coin}}=+3.0$, $r_{\text{goal}}=+10.0$, and $r_{\text{hazard}}=-10.0$. The first-pickup indicator is one only when the entered cell is a coin cell and its bit in $m$ is zero; revisiting an already collected coin yields only $r_{\text{step}}$. The same additive convention is used for terminal events: entering the goal yields $r_{\text{step}}+r_{\text{goal}}=+9.8$, and entering a hazard yields $r_{\text{step}}+r_{\text{hazard}}=-10.2$. Table 2 summarizes the schedule.
@@ -135,13 +135,13 @@ The per-step penalty makes time costly and rules out infinite wandering, while t
 An episode terminates when the agent enters $G$ or any hazard:
 
 $$
-T(s') = \mathbb{1}\bigl[(r',c')\in H\cup\{G\}\bigr].
+T(s') = \mathbf{1}\bigl[(r',c')\in H\cup\{G\}\bigr].
 $$
 
 If the episode has not terminated after a step, it is truncated when the step count reaches $T_{\max}=60$:
 
 $$
-\text{truncated}_t = \bigl(1-T(s_t)\bigr)\,\mathbb{1}[t\ge 60].
+\text{truncated}_t = \bigl(1-T(s_t)\bigr)\,\mathbf{1}[t\ge 60].
 $$
 
 The distinction matters for learning: a terminal transition has no future value, whereas a truncated episode is cut off by the time limit and still has a bootstrap target. Section 3.2 uses this convention in the TD update.
@@ -162,7 +162,7 @@ while evaluation reports the undiscounted episode return $R_{\text{total}}=\sum_
 - **Frozen-policy transfer.** Policies trained on `baseline` are frozen before evaluation on the three shift variants; no online adaptation, fine-tuning, or re-planning is permitted.
 - **Zero simulator–model drift.** Both `step()` and `get_transition_model()` derive from the single helper `_resolve_deterministic_move()`, so the model-free agents and the DP agent face the same MDP.
 - **Initial coin state.** Every `reset()` initializes `coin_mask = 0`; if `variant_start_shift` spawns on a coin cell, that coin is not collected at reset and can only be acquired through a subsequent `step()` transition.
-- **Single source of stochasticity.** The baseline is deterministic; the only stochastic element in the benchmark is the slip model of `variant_slip_shift`.
+- **Single source of stochasticity.** The baseline is deterministic; the only source of transition stochasticity is the slip model of `variant_slip_shift`.
 
 ### 2.7 Optimal Baseline Reference
 
@@ -180,7 +180,7 @@ $$
 R_{\text{total}} = 10.0 + 3(3.0) - 0.2(18) = 15.40,
 $$
 
-and exact optimal discounted value $V^*_{0.99}(s_0)=13.570462$. The competing 10-step route through $C_2$ and $C_3$ (without $C_1$) yields $R_{\text{total}}=14.00$ and discounted return $G_0=12.987554$, so the extra eight-step detour to $C_1$ is worthwhile at $\gamma=0.99$: it costs $8\times 0.2=1.6$ in step penalties and adds $3.0$, for a net gain of $1.4$. At $\gamma=0.95$ the discounting reverses this comparison and the 10-step two-coin route is optimal, with $V^*_{0.95}(s_0)=9.610218$; this is why the project fixes $\gamma=0.99$ throughout. These values are the ground-truth benchmark for the DP, TD, and PG experiments in Sections 3–5.
+and exact optimal discounted value $V^*_{0.99}(s_0)=13.570462$. The competing 10-step route through $C_2$ and $C_3$ (without $C_1$) yields $R_{\text{total}}=14.00$ and discounted return $G_0=12.987554$, so the extra eight-step detour to $C_1$ is worthwhile at $\gamma=0.99$: it costs $8\times 0.2=1.6$ in step penalties and adds $3.0$, for a net gain of $1.4$. At $\gamma=0.95$ the discounting reverses this comparison and the 10-step two-coin route is optimal, with $V^*_{0.95}(s_0)=9.610218$; this is why the project fixes $\gamma=0.99$ throughout. These values are the ground-truth benchmark for the DP, TD, and PG experiments in Sections 3–6.
 
 ### 2.8 Environment Reset and Step Logic
 
@@ -226,6 +226,8 @@ FUNCTION RESOLVE_DETERMINISTIC_MOVE(row, col, coin_mask, exec_action, config):
 FUNCTION STEP(action):
     IF state IS NULL OR done:
         RAISE RuntimeError
+    IF action NOT IN {0, 1, 2, 3}:
+        RAISE ValueError
     (row, col, coin_mask) <- DECODE_STATE(state)
     IF config.slip_prob <= 0:
         exec_action <- action
@@ -246,4 +248,4 @@ FUNCTION STEP(action):
     RETURN (next_state, reward, terminated, truncated, INFO)
 ```
 
-Because both `step()` and `get_transition_model()` call `RESOLVE_DETERMINISTIC_MOVE`, the simulator and the DP model are identical by construction. This is the property that makes the DP-versus-model-free comparison in Sections 3–5 meaningful.
+Because both `step()` and `get_transition_model()` call `RESOLVE_DETERMINISTIC_MOVE`, the simulator and the DP model are identical by construction. This is the property that makes the DP-versus-model-free comparison in Sections 3–6 meaningful.
