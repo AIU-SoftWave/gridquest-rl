@@ -415,6 +415,15 @@ class ReinforceAgent(BaseAgent):
             use_baseline,
         ) = self._resolve_training_parameters(kwargs)
 
+        # Persist the resolved values so save() records what was actually trained.
+        self.n_episodes = n_episodes
+        self.lr_policy = lr_policy
+        self.lr_baseline = lr_baseline
+        self.gamma = gamma
+        self.entropy_coef = entropy_coef
+        self.entropy_coef_end = entropy_coef_end
+        self.use_baseline = use_baseline
+
         self.theta = np.zeros((N_STATES, N_ACTIONS), dtype=np.float64)
         self.baseline = np.zeros(N_STATES, dtype=np.float64)
 
