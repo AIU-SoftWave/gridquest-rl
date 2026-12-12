@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import gridquest.eval.evaluate as eval_module
 from gridquest.agents import (
     N_ACTIONS,
     N_STATES,
@@ -18,11 +19,14 @@ from gridquest.agents import (
     ExperimentConfig,
     ValueIterationAgent,
     make_eval_seed,
+    make_rng,
 )
 from gridquest.env import ACTION_DOWN, ACTION_RIGHT, ENV_PRESETS, GridQuestEnv
 from gridquest.eval import (
+    DEFAULT_AGENT_SPECS,
     RAW_EPISODE_COLUMNS,
     SUMMARY_COLUMNS,
+    AgentSpec,
     evaluate_frozen_agent,
     format_baseline_summary_markdown,
     run_baseline_suite,
@@ -31,18 +35,20 @@ from gridquest.eval import (
 
 
 class _SpyAgent(BaseAgent):
-    """Lightweight BaseAgent spy that logs greedy flags and plays a short path."""
+    """Lightweight BaseAgent spy that logs greedy flags, RNG draws, and plays a short path."""
 
     name = "spy_agent"
 
-    def __init__(self) -> None:
+    def __init__(self, gamma: float = 0.99) -> None:
+        self.gamma = gamma
         self.greedy_calls: list[bool] = []
+        self.first_rng_draws: list[int] = []
         self._policy = np.full((N_STATES, N_ACTIONS), 1.0 / N_ACTIONS, dtype=np.float64)
         self._actions = [ACTION_DOWN, ACTION_DOWN, ACTION_RIGHT, ACTION_RIGHT]  # hits H1=(2,2)
         self._step = 0
 
     def train(self, env: GridQuestEnv, seed: int, **kwargs: Any) -> dict[str, Any]:
-        return {"train_time_sec": 0.001, "convergence_curve": [-1.0, 0.0]}
+        return {"train_time_sec": 0.001, "convergence_curve": [1.0, 1e-7, 1e-9, 0.0]}
 
     def select_action(
         self,
@@ -53,6 +59,8 @@ class _SpyAgent(BaseAgent):
         self.greedy_calls.append(greedy)
         if state == 0:
             self._step = 0
+            if rng is not None:
+                self.first_rng_draws.append(int(rng.integers(0, 2**32)))
         action = self._actions[min(self._step, len(self._actions) - 1)]
         self._step += 1
         return action
@@ -67,6 +75,18 @@ class _SpyAgent(BaseAgent):
     def load(self, path: Path) -> None:
         with np.load(path) as data:
             self._policy = np.array(data["policy"], dtype=np.float64)
+
+
+class _RecordingEnv(GridQuestEnv):
+    """GridQuestEnv wrapper that records every seed passed to ``reset()``."""
+
+    def __init__(self) -> None:
+        super().__init__(ENV_PRESETS["baseline"])
+        self.reset_seeds: list[int | None] = []
+
+    def reset(self, seed: int | None = None) -> tuple[int, dict[str, Any]]:
+        self.reset_seeds.append(seed)
+        return super().reset(seed=seed)
 
 
 def test_evaluate_frozen_agent_schema_ranges_and_determinism() -> None:
@@ -117,9 +137,12 @@ def test_evaluate_frozen_agent_enforces_greedy_and_distinct_eval_seeds() -> None
     spy = _SpyAgent()
     env = GridQuestEnv(ENV_PRESETS["baseline"])
 
-    records = evaluate_frozen_agent(spy, env, train_seed=101, n_episodes=5, greedy=True)
+    records = evaluate_frozen_agent(
+        spy, env, train_seed=101, n_episodes=5, greedy=True, agent_id="custom_spy"
+    )
 
     assert len(records) == 5
+    assert all(rec["agent"] == "custom_spy" for rec in records)
     assert spy.greedy_calls and all(flag is True for flag in spy.greedy_calls)
     eval_seeds = [rec["eval_seed"] for rec in records]
     assert eval_seeds == [make_eval_seed(101, i) for i in range(5)]
@@ -135,11 +158,34 @@ def test_evaluate_frozen_agent_enforces_greedy_and_distinct_eval_seeds() -> None
         evaluate_frozen_agent(spy, env, train_seed=101, n_episodes=False)
 
 
+def test_evaluate_frozen_agent_spawns_independent_env_and_agent_seeds() -> None:
+    env1, env2 = _RecordingEnv(), _RecordingEnv()
+    spy1, spy2 = _SpyAgent(), _SpyAgent()
+
+    rec1 = evaluate_frozen_agent(spy1, env1, train_seed=42, n_episodes=4, greedy=True)
+    rec2 = evaluate_frozen_agent(spy2, env2, train_seed=42, n_episodes=4, greedy=True)
+
+    # Full determinism on repeated runs
+    assert rec1 == rec2
+    assert env1.reset_seeds == env2.reset_seeds
+    assert spy1.first_rng_draws == spy2.first_rng_draws
+
+    for ep_idx, rec in enumerate(rec1):
+        eval_seed = rec["eval_seed"]
+        env_seed = env1.reset_seeds[ep_idx]
+        assert env_seed is not None
+        assert env_seed != eval_seed
+        # Agent RNG must not share the env_seed or raw eval_seed stream
+        env_first_draw = int(make_rng(env_seed).integers(0, 2**32))
+        raw_first_draw = int(make_rng(eval_seed).integers(0, 2**32))
+        assert spy1.first_rng_draws[ep_idx] != env_first_draw
+        assert spy1.first_rng_draws[ep_idx] != raw_first_draw
+
+
 def test_summarize_baseline_results_and_markdown_schema(tmp_path: Path) -> None:
     raw_records = [
-        # Seed 42: mean reward = 10.0, success_rate = 1.0
         {
-            "agent": "q_learning",
+            "agent": "td",
             "train_seed": 42,
             "condition": "baseline",
             "ep_idx": 0,
@@ -151,7 +197,7 @@ def test_summarize_baseline_results_and_markdown_schema(tmp_path: Path) -> None:
             "coins_collected": 2,
         },
         {
-            "agent": "q_learning",
+            "agent": "td",
             "train_seed": 42,
             "condition": "baseline",
             "ep_idx": 1,
@@ -162,9 +208,8 @@ def test_summarize_baseline_results_and_markdown_schema(tmp_path: Path) -> None:
             "hit_hazard": False,
             "coins_collected": 3,
         },
-        # Seed 101: mean reward = 14.0, success_rate = 0.5
         {
-            "agent": "q_learning",
+            "agent": "td",
             "train_seed": 101,
             "condition": "baseline",
             "ep_idx": 0,
@@ -176,7 +221,7 @@ def test_summarize_baseline_results_and_markdown_schema(tmp_path: Path) -> None:
             "coins_collected": 3,
         },
         {
-            "agent": "q_learning",
+            "agent": "td",
             "train_seed": 101,
             "condition": "baseline",
             "ep_idx": 1,
@@ -189,7 +234,7 @@ def test_summarize_baseline_results_and_markdown_schema(tmp_path: Path) -> None:
         },
     ]
     train_meta = {
-        "q_learning": [
+        "td": [
             {"train_seed": 42, "train_time_sec": 1.0, "train_budget": "5,000 episodes"},
             {"train_seed": 101, "train_time_sec": 3.0, "train_budget": "5,000 episodes"},
         ]
@@ -200,7 +245,7 @@ def test_summarize_baseline_results_and_markdown_schema(tmp_path: Path) -> None:
     assert len(summary_df) == 1
 
     row = summary_df.iloc[0]
-    assert row["agent"] == "q_learning"
+    assert row["agent"] == "td"
     assert row["n_seeds"] == 2
     assert row["n_episodes_per_seed"] == 2
     assert row["total_episodes"] == 4
@@ -221,7 +266,198 @@ def test_summarize_baseline_results_and_markdown_schema(tmp_path: Path) -> None:
 
     md = format_baseline_summary_markdown(summary_df)
     assert "gamma = 0.99" in md
-    assert "`q_learning`" in md
+    assert "**2 seeds**" in md
+    assert "`td`" in md
+
+
+def test_format_baseline_summary_markdown_handles_non_uniform_counts() -> None:
+    non_uniform_df = pd.DataFrame(
+        [
+            {
+                "agent": "dp",
+                "n_seeds": 5,
+                "n_episodes_per_seed": 100,
+                "total_episodes": 500,
+                "gamma": 0.99,
+                "train_budget": "20 sweeps",
+                "reward_seed_mean": 15.40,
+                "reward_seed_std": 0.0,
+                "success_rate_seed_mean": 1.0,
+                "success_rate_seed_std": 0.0,
+                "hazard_rate_seed_mean": 0.0,
+                "hazard_rate_seed_std": 0.0,
+                "coins_seed_mean": 3.0,
+                "coins_seed_std": 0.0,
+                "steps_seed_mean": 18.0,
+                "steps_seed_std": 0.0,
+                "reward_ep_mean": 15.40,
+                "reward_ep_std": 0.0,
+                "success_rate_ep_mean": 1.0,
+                "hazard_rate_ep_mean": 0.0,
+                "coins_ep_mean": 3.0,
+                "coins_ep_std": 0.0,
+                "steps_ep_mean": 18.0,
+                "steps_ep_std": 0.0,
+                "train_time_sec_mean": 0.02,
+                "train_time_sec_std": 0.0,
+            },
+            {
+                "agent": "td",
+                "n_seeds": 3,
+                "n_episodes_per_seed": 50,
+                "total_episodes": 150,
+                "gamma": 0.99,
+                "train_budget": "5,000 episodes",
+                "reward_seed_mean": 14.00,
+                "reward_seed_std": 0.5,
+                "success_rate_seed_mean": 0.95,
+                "success_rate_seed_std": 0.02,
+                "hazard_rate_seed_mean": 0.05,
+                "hazard_rate_seed_std": 0.02,
+                "coins_seed_mean": 2.5,
+                "coins_seed_std": 0.1,
+                "steps_seed_mean": 16.0,
+                "steps_seed_std": 1.0,
+                "reward_ep_mean": 14.00,
+                "reward_ep_std": 0.6,
+                "success_rate_ep_mean": 0.95,
+                "hazard_rate_ep_mean": 0.05,
+                "coins_ep_mean": 2.5,
+                "coins_ep_std": 0.2,
+                "steps_ep_mean": 16.0,
+                "steps_ep_std": 1.2,
+                "train_time_sec_mean": 2.5,
+                "train_time_sec_std": 0.1,
+            },
+        ],
+        columns=list(SUMMARY_COLUMNS),
+    )
+
+    md = format_baseline_summary_markdown(non_uniform_df)
+    assert "**5 seeds**" not in md
+    assert "**100 held-out episodes per seed**" not in md
+    assert "Per-agent seed and episode counts" in md
+    assert "| `dp` | 0.99 | 20 sweeps | 5 | 100 | 500 |" in md
+    assert "| `td` | 0.99 | 5,000 episodes | 3 | 50 | 150 |" in md
+
+
+def test_run_baseline_suite_respects_config_output_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    custom_out = tmp_path / "custom_run"
+    cfg = ExperimentConfig(
+        train_seeds=(42,),
+        eval_episodes_per_seed=2,
+        gamma=0.99,
+        output_dir=custom_out,
+    )
+
+    result = run_baseline_suite(
+        config=cfg,
+        agent_specs=(DEFAULT_AGENT_SPECS[0],),
+        generate_figures=False,
+    )
+
+    assert not (tmp_path / "experiments").exists()
+    assert result["raw_csv_path"] == custom_out / "results" / "baseline_raw.csv"
+    assert result["summary_csv_path"] == custom_out / "results" / "baseline_summary.csv"
+    assert (custom_out / "checkpoints" / "dp_seed42.npz").exists()
+
+
+def test_run_baseline_suite_distinguishes_same_cls_specs_and_rejects_duplicates(
+    tmp_path: Path,
+) -> None:
+    cfg = ExperimentConfig(
+        train_seeds=(42,),
+        eval_episodes_per_seed=2,
+        gamma=0.99,
+        output_dir=tmp_path / "exp",
+    )
+    specs = (
+        AgentSpec(key="dp_a", agent_cls=ValueIterationAgent, display_name="DP A"),
+        AgentSpec(key="dp_b", agent_cls=ValueIterationAgent, display_name="DP B"),
+    )
+
+    result = run_baseline_suite(
+        config=cfg,
+        agent_specs=specs,
+        generate_figures=False,
+    )
+
+    summary_df = pd.read_csv(result["summary_csv_path"])
+    assert list(summary_df["agent"]) == ["dp_a", "dp_b"]
+    curves_data = json.loads(result["curves_json_path"].read_text(encoding="utf-8"))
+    assert set(curves_data["agents"].keys()) == {"dp_a", "dp_b"}
+    assert (cfg.output_dir / "checkpoints" / "dp_a_seed42.npz").exists()
+    assert (cfg.output_dir / "checkpoints" / "dp_b_seed42.npz").exists()
+
+    dup_specs = (
+        AgentSpec(key="dp", agent_cls=ValueIterationAgent, display_name="DP 1"),
+        AgentSpec(key="dp", agent_cls=ValueIterationAgent, display_name="DP 2"),
+    )
+    with pytest.raises(ValueError, match="Duplicate"):
+        run_baseline_suite(config=cfg, agent_specs=dup_specs, generate_figures=False)
+
+
+def test_convergence_curve_preserves_sub_micro_residuals_unrounded(tmp_path: Path) -> None:
+    cfg = ExperimentConfig(
+        train_seeds=(42,),
+        eval_episodes_per_seed=2,
+        gamma=0.99,
+        output_dir=tmp_path / "exp",
+    )
+    specs = (AgentSpec(key="spy", agent_cls=_SpyAgent, display_name="Spy"),)
+
+    result = run_baseline_suite(
+        config=cfg,
+        agent_specs=specs,
+        generate_figures=False,
+    )
+
+    curves_data = json.loads(result["curves_json_path"].read_text(encoding="utf-8"))
+    saved_curve = curves_data["agents"]["spy"]["seeds"]["42"]["convergence_curve"]
+    assert saved_curve == [1.0, 1e-7, 1e-9, 0.0]
+
+
+def test_demo_gif_uses_held_out_eval_seed_for_non_42_train_seeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded_calls: list[dict[str, Any]] = []
+
+    def _fake_record_gif(**kwargs: Any) -> Path:
+        recorded_calls.append(kwargs)
+        target = Path(kwargs["save_path"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"GIF89a")
+        return target
+
+    monkeypatch.setattr(eval_module, "record_episode_gif", _fake_record_gif)
+
+    cfg = ExperimentConfig(
+        train_seeds=(77, 88),
+        eval_episodes_per_seed=3,
+        gamma=0.99,
+        output_dir=tmp_path / "exp",
+    )
+    fig_dir = tmp_path / "figs"
+
+    result = run_baseline_suite(
+        config=cfg,
+        figures_dir=fig_dir,
+        agent_specs=(DEFAULT_AGENT_SPECS[0],),
+        generate_figures=True,
+    )
+
+    expected_eval_seed = make_eval_seed(77, 0)
+    assert result["demo_train_seed"] == 77
+    assert result["demo_eval_seed"] == expected_eval_seed
+    assert len(recorded_calls) == 1
+    assert recorded_calls[0]["seed"] == expected_eval_seed
+    assert recorded_calls[0]["seed"] not in cfg.train_seeds
+    assert "42" not in recorded_calls[0]["title"]
+    assert "77" in recorded_calls[0]["title"]
+    assert str(expected_eval_seed) in recorded_calls[0]["title"]
 
 
 def test_run_baseline_suite_end_to_end_smoke(tmp_path: Path) -> None:
@@ -235,7 +471,6 @@ def test_run_baseline_suite_end_to_end_smoke(tmp_path: Path) -> None:
     before_figs = set(plt.get_fignums())
 
     result = run_baseline_suite(
-        output_dir=cfg.output_dir,
         figures_dir=fig_dir,
         config=cfg,
         agent_kwargs={
@@ -259,15 +494,17 @@ def test_run_baseline_suite_end_to_end_smoke(tmp_path: Path) -> None:
 
     summary_df = pd.read_csv(result["summary_csv_path"])
     assert len(summary_df) == 3
-    assert set(summary_df["agent"]) == {"value_iteration", "q_learning", "reinforce"}
+    assert list(summary_df["agent"]) == ["dp", "td", "pg"]
     assert (summary_df["gamma"] == 0.99).all()
-    dp_row = summary_df[summary_df["agent"] == "value_iteration"].iloc[0]
+    dp_row = summary_df[summary_df["agent"] == "dp"].iloc[0]
     assert dp_row["reward_seed_mean"] == pytest.approx(15.40)
     assert dp_row["success_rate_seed_mean"] == pytest.approx(1.0)
 
     curves_data = json.loads(result["curves_json_path"].read_text(encoding="utf-8"))
     assert curves_data["gamma"] == pytest.approx(0.99)
     assert curves_data["train_seeds"] == [42, 101]
+    assert curves_data["demo_train_seed"] == 42
+    assert curves_data["demo_eval_seed"] == make_eval_seed(42, 0)
 
     for key in ("dp", "td", "pg"):
         for seed in (42, 101):

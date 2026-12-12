@@ -2,11 +2,11 @@
 
 Trains all three RL agent families (Value Iteration, Q-Learning, and Tabular
 Softmax REINFORCE with Baseline) on ``ENV_PRESETS["baseline"]`` under the exact
-same ``gamma = ExperimentConfig.gamma`` (0.99) across all 5 canonical
+same ``gamma = ExperimentConfig.gamma`` (0.99) across all configured
 ``TRAIN_SEEDS``, freezes each learned policy into ``.npz`` checkpoints,
-evaluates 100 dedicated held-out episodes per seed (500 per agent), exports
-raw/summary CSV + Markdown tables + training curves JSON, and generates the
-core baseline figures and seed-42 animated GIF demos.
+evaluates dedicated held-out episodes per seed (default 100 per seed = 500 per
+agent), exports raw/summary CSV + Markdown tables + training curves JSON, and
+generates the core baseline figures and held-out animated GIF demos.
 
 Run headless via::
 
@@ -121,6 +121,22 @@ def _describe_train_budget(agent: BaseAgent, metrics: Mapping[str, Any]) -> str:
     return f"{n_eps:,} episodes"
 
 
+def _validate_agent_specs(agent_specs: Sequence[AgentSpec]) -> None:
+    """Ensure ``agent_specs`` is non-empty and all ``spec.key`` identifiers are unique."""
+    if not agent_specs:
+        raise ValueError("agent_specs must be non-empty.")
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for spec in agent_specs:
+        if not isinstance(spec.key, str) or not spec.key.strip():
+            raise ValueError(f"AgentSpec.key must be a non-empty string, got {spec.key!r}.")
+        if spec.key in seen and spec.key not in duplicates:
+            duplicates.append(spec.key)
+        seen.add(spec.key)
+    if duplicates:
+        raise ValueError(f"Duplicate AgentSpec keys are not allowed: {duplicates}.")
+
+
 def evaluate_frozen_agent(
     agent: BaseAgent,
     env: GridQuestEnv,
@@ -128,12 +144,14 @@ def evaluate_frozen_agent(
     n_episodes: int = EVAL_EPISODES_PER_SEED,
     greedy: bool = True,
     condition: str = "baseline",
+    agent_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Evaluate a frozen ``agent`` on ``n_episodes`` dedicated held-out episodes.
 
-    Uses ``make_eval_seed(train_seed, ep_idx)`` for every episode so held-out
-    evaluation streams never overlap training seeds and remain 100% paired and
-    reproducible across algorithms.
+    Uses ``make_eval_seed(train_seed, ep_idx)`` for every episode and spawns two
+    independent child seeds via ``np.random.SeedSequence(eval_seed).spawn(2)``—
+    one for ``env.reset()`` and one for ``agent.select_action()``—so environment
+    and agent randomness are uncorrelated while remaining 100% deterministic.
     """
     if isinstance(n_episodes, bool) or not isinstance(n_episodes, int):
         raise ValueError(f"n_episodes must be an int, got {n_episodes!r}.")
@@ -142,11 +160,16 @@ def evaluate_frozen_agent(
             f"n_episodes must be in [1, {EVAL_EPISODES_PER_SEED}], got {n_episodes}."
         )
 
+    resolved_agent_id = agent_id if agent_id is not None else agent.name
     records: list[dict[str, Any]] = []
+
     for ep_idx in range(n_episodes):
         eval_seed = make_eval_seed(train_seed, ep_idx)
-        rng = make_rng(eval_seed)
-        state, info = env.reset(seed=eval_seed)
+        env_ss, agent_ss = np.random.SeedSequence(eval_seed).spawn(2)
+        env_seed = int(env_ss.generate_state(1, dtype=np.uint32)[0])
+        agent_seed = int(agent_ss.generate_state(1, dtype=np.uint32)[0])
+        agent_rng = make_rng(agent_seed)
+        state, info = env.reset(seed=env_seed)
 
         total_reward = 0.0
         steps = 0
@@ -154,7 +177,7 @@ def evaluate_frozen_agent(
         truncated = False
 
         while not (terminated or truncated):
-            action = int(agent.select_action(state, greedy=greedy, rng=rng))
+            action = int(agent.select_action(state, greedy=greedy, rng=agent_rng))
             state, reward, terminated, truncated, info = env.step(action)
             total_reward += float(reward)
             steps += 1
@@ -162,7 +185,7 @@ def evaluate_frozen_agent(
         coin_mask = int(info.get("coin_mask", 0))
         records.append(
             {
-                "agent": agent.name,
+                "agent": resolved_agent_id,
                 "train_seed": int(train_seed),
                 "condition": condition,
                 "ep_idx": ep_idx,
@@ -188,15 +211,17 @@ def summarize_baseline_results(
         raise ValueError("raw_records must be non-empty.")
 
     raw_df = pd.DataFrame(raw_records, columns=list(RAW_EPISODE_COLUMNS))
-    canonical_order = [spec.agent_cls.name for spec in DEFAULT_AGENT_SPECS]
+    canonical_order = [spec.key for spec in DEFAULT_AGENT_SPECS] + [
+        spec.agent_cls.name for spec in DEFAULT_AGENT_SPECS
+    ]
     present_agents = list(dict.fromkeys(raw_df["agent"].tolist()))
     ordered_agents = [a for a in canonical_order if a in present_agents] + [
         a for a in present_agents if a not in canonical_order
     ]
 
     summary_rows: list[dict[str, Any]] = []
-    for agent_name in ordered_agents:
-        agent_df = raw_df[raw_df["agent"] == agent_name]
+    for agent_id in ordered_agents:
+        agent_df = raw_df[raw_df["agent"] == agent_id]
         per_seed = (
             agent_df.groupby("train_seed", sort=True)
             .agg(
@@ -210,7 +235,7 @@ def summarize_baseline_results(
             .reset_index()
         )
 
-        meta_entries = list(train_metadata.get(agent_name, ()))
+        meta_entries = list(train_metadata.get(agent_id, ()))
         train_times = [float(entry["train_time_sec"]) for entry in meta_entries]
         budgets = list(dict.fromkeys(str(entry["train_budget"]) for entry in meta_entries))
         train_budget = "; ".join(budgets) if budgets else "unknown"
@@ -221,7 +246,7 @@ def summarize_baseline_results(
 
         summary_rows.append(
             {
-                "agent": agent_name,
+                "agent": agent_id,
                 "n_seeds": n_seeds,
                 "n_episodes_per_seed": n_ep_per_seed,
                 "total_episodes": total_episodes,
@@ -258,32 +283,53 @@ def format_baseline_summary_markdown(summary_df: pd.DataFrame) -> str:
     if summary_df.empty:
         raise ValueError("summary_df must be non-empty.")
 
-    gamma = float(summary_df["gamma"].iloc[0])
-    n_seeds = int(summary_df["n_seeds"].iloc[0])
-    n_ep = int(summary_df["n_episodes_per_seed"].iloc[0])
-    total_ep = int(summary_df["total_episodes"].iloc[0])
+    uniform_gamma = summary_df["gamma"].nunique() == 1
+    uniform_seeds = summary_df["n_seeds"].nunique() == 1
+    uniform_ep_per_seed = summary_df["n_episodes_per_seed"].nunique() == 1
+    uniform_total_ep = summary_df["total_episodes"].nunique() == 1
 
-    lines = [
-        f"# Baseline Held-Out Evaluation Summary (`gamma = {gamma:.2f}`)",
-        "",
-        (
-            f"All policies were trained exclusively on `ENV_PRESETS[\"baseline\"]` across "
+    if uniform_gamma:
+        gamma = float(summary_df["gamma"].iloc[0])
+        heading = f"# Baseline Held-Out Evaluation Summary (`gamma = {gamma:.2f}`)"
+    else:
+        heading = "# Baseline Held-Out Evaluation Summary"
+
+    if uniform_seeds and uniform_ep_per_seed and uniform_total_ep:
+        n_seeds = int(summary_df["n_seeds"].iloc[0])
+        n_ep = int(summary_df["n_episodes_per_seed"].iloc[0])
+        total_ep = int(summary_df["total_episodes"].iloc[0])
+        intro = (
+            f'All policies were trained exclusively on `ENV_PRESETS["baseline"]` across '
             f"**{n_seeds} seeds**, frozen, and evaluated on **{n_ep} held-out episodes per seed** "
             f"(**{total_ep} episodes per agent**, `greedy=True`). Standard deviations use sample "
             f"std (`ddof=1`)."
-        ),
+        )
+    else:
+        intro = (
+            'All policies were trained exclusively on `ENV_PRESETS["baseline"]`, frozen, and '
+            "evaluated on dedicated held-out episodes (`greedy=True`). Per-agent seed and "
+            "episode counts are listed in the table below. Standard deviations use sample std "
+            "(`ddof=1`)."
+        )
+
+    lines = [
+        heading,
+        "",
+        intro,
         "",
         (
-            "| Agent | Gamma | Budget | Eval Eps | Reward (Seed Mean ± Std) | "
-            "Reward (All-Ep Mean ± Std) | Success Rate (Seed Mean ± Std) | "
-            "Hazard Rate | Coins (Mean) | Steps (Mean) | Train Time (s) |"
+            "| Agent | Gamma | Budget | Seeds | Eps/Seed | Eval Eps | "
+            "Reward (Seed Mean ± Std) | Reward (All-Ep Mean ± Std) | "
+            "Success Rate (Seed Mean ± Std) | Hazard Rate | Coins (Mean) | "
+            "Steps (Mean) | Train Time (s) |"
         ),
-        "| :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
 
     for _, row in summary_df.iterrows():
         lines.append(
             f"| `{row['agent']}` | {row['gamma']:.2f} | {row['train_budget']} | "
+            f"{int(row['n_seeds'])} | {int(row['n_episodes_per_seed'])} | "
             f"{int(row['total_episodes'])} | "
             f"{row['reward_seed_mean']:.2f} ± {row['reward_seed_std']:.2f} | "
             f"{row['reward_ep_mean']:.2f} ± {row['reward_ep_std']:.2f} | "
@@ -302,32 +348,35 @@ def format_baseline_summary_markdown(summary_df: pd.DataFrame) -> str:
 def _save_baseline_figures(
     figures_dir: Path,
     gamma: float,
+    n_seeds: int,
     dp_agent: ValueIterationAgent | None,
     dp_residuals: Sequence[float] | None,
     dp_baseline_return: float | None,
     learning_curves: Mapping[str, list[list[float]]],
-    seed42_agents: Mapping[str, tuple[AgentSpec, BaseAgent]],
-    demo_seed: int,
+    demo_agents: Mapping[str, tuple[AgentSpec, BaseAgent]],
+    demo_train_seed: int,
+    demo_eval_seed: int,
     gif_fps: int,
     gif_dpi: int,
 ) -> list[Path]:
-    """Generate the 3 analytical baseline PNGs and 3 seed-42 animated GIF demos."""
+    """Generate the 3 analytical baseline PNGs and held-out animated GIF demos."""
     figures_dir.mkdir(parents=True, exist_ok=True)
     generated: list[Path] = []
 
-    # 1. TD & PG mean +/- std learning curves + DP optimal dashed reference
+    # 1. Model-free mean +/- std learning curves + DP optimal dashed reference
     if learning_curves:
         ref_label = (
             f"DP optimal baseline (gamma={gamma:.2f}, R={dp_baseline_return:.2f})"
             if dp_baseline_return is not None
             else None
         )
+        seed_label = "1 seed" if n_seeds == 1 else f"{n_seeds} seeds"
         fig, _ = plot_learning_curves(
             learning_curves,
             smooth=100,
             xlabel="Training episode",
             ylabel="Episode return (100-ep moving average)",
-            title=f"Baseline Training Learning Curves (5 seeds, gamma={gamma:.2f})",
+            title=f"Baseline Training Learning Curves ({seed_label}, gamma={gamma:.2f})",
             reference_value=dp_baseline_return,
             reference_label=ref_label,
         )
@@ -368,18 +417,18 @@ def _save_baseline_figures(
         finally:
             plt.close(fig)
 
-    # 4. Seed-42 frozen greedy animated GIF demos
+    # 4. Held-out frozen greedy animated GIF demos (using derived held-out eval seed)
     demo_env = GridQuestEnv(ENV_PRESETS["baseline"])
-    for key, (spec, agent) in seed42_agents.items():
+    for key, (spec, agent) in demo_agents.items():
         gif_path = figures_dir / f"demo_{key}_baseline.gif"
         record_episode_gif(
             env=demo_env,
             agent=agent,
             save_path=gif_path,
-            seed=demo_seed,
+            seed=demo_eval_seed,
             greedy=True,
             fps=gif_fps,
-            title=f"{spec.display_name} — Baseline (seed {demo_seed})",
+            title=f"{spec.display_name} (seed {demo_train_seed} | eval {demo_eval_seed})",
             dpi=gif_dpi,
         )
         generated.append(gif_path)
@@ -388,7 +437,7 @@ def _save_baseline_figures(
 
 
 def run_baseline_suite(
-    output_dir: Path | str = Path("experiments"),
+    output_dir: Path | str | None = None,
     figures_dir: Path | str = Path("report/figures"),
     config: ExperimentConfig | None = None,
     agent_specs: Sequence[AgentSpec] = DEFAULT_AGENT_SPECS,
@@ -399,16 +448,26 @@ def run_baseline_suite(
 ) -> dict[str, Any]:
     """Train, checkpoint, evaluate, summarize, and plot all baseline agents.
 
-    Reads ``gamma = cfg.gamma`` (0.99 by default) from ``ExperimentConfig`` and
-    passes ``gamma=cfg.gamma`` explicitly to every agent so all three RL
-    families optimize the identical discounted MDP.
+    Reads ``gamma = cfg.gamma`` (0.99 by default) and ``cfg.output_dir`` from
+    ``ExperimentConfig``, passing ``gamma=cfg.gamma`` explicitly to every agent
+    so all three RL families optimize the identical discounted MDP.
     """
+    _validate_agent_specs(agent_specs)
+
     cfg = config if config is not None else ExperimentConfig()
-    out_root = Path(output_dir)
-    checkpoints_dir = out_root / "checkpoints"
-    results_dir = out_root / "results"
+    resolved_output_dir = Path(output_dir) if output_dir is not None else Path(cfg.output_dir)
+    checkpoints_dir = resolved_output_dir / "checkpoints"
+    results_dir = resolved_output_dir / "results"
     checkpoints_dir.mkdir(parents=True, exist_ok=True)
     results_dir.mkdir(parents=True, exist_ok=True)
+
+    demo_train_seed = int(cfg.train_seeds[0])
+    demo_eval_seed = make_eval_seed(demo_train_seed, 0)
+    if demo_eval_seed in cfg.train_seeds:
+        raise ValueError(
+            f"Derived demo_eval_seed={demo_eval_seed} collides with "
+            f"cfg.train_seeds={cfg.train_seeds}."
+        )
 
     raw_records: list[dict[str, Any]] = []
     train_metadata: dict[str, list[dict[str, Any]]] = {}
@@ -416,19 +475,21 @@ def run_baseline_suite(
         "gamma": float(cfg.gamma),
         "train_seeds": list(cfg.train_seeds),
         "eval_episodes_per_seed": int(cfg.eval_episodes_per_seed),
+        "demo_train_seed": demo_train_seed,
+        "demo_eval_seed": demo_eval_seed,
         "agents": {},
     }
     learning_curves_for_plot: dict[str, list[list[float]]] = {}
+    dp_key_ref: str | None = None
     dp_agent_ref: ValueIterationAgent | None = None
     dp_residuals_ref: list[float] | None = None
-    seed42_agents: dict[str, tuple[AgentSpec, BaseAgent]] = {}
-    demo_seed = int(cfg.train_seeds[0])
+    demo_agents: dict[str, tuple[AgentSpec, BaseAgent]] = {}
 
     for spec in agent_specs:
         extra_kwargs = dict(agent_kwargs.get(spec.key, {})) if agent_kwargs else {}
         extra_kwargs["gamma"] = float(cfg.gamma)
-        agent_name = spec.agent_cls.name
-        train_metadata[agent_name] = []
+        agent_key = spec.key
+        train_metadata[agent_key] = []
         per_seed_curves: dict[str, Any] = {}
         curves_list: list[list[float]] = []
 
@@ -439,11 +500,11 @@ def run_baseline_suite(
             validate_train_metrics(metrics)
             validate_policy(agent.get_policy())
 
-            ckpt_path = checkpoints_dir / f"{spec.key}_seed{seed}.npz"
+            ckpt_path = checkpoints_dir / f"{agent_key}_seed{seed}.npz"
             agent.save(ckpt_path)
 
             budget_str = _describe_train_budget(agent, metrics)
-            curve = [round(float(x), 6) for x in metrics["convergence_curve"]]
+            curve = [float(x) for x in metrics["convergence_curve"]]
             train_entry: dict[str, Any] = {
                 "train_seed": int(seed),
                 "train_time_sec": float(metrics["train_time_sec"]),
@@ -454,7 +515,7 @@ def run_baseline_suite(
                 train_entry["n_iterations"] = int(metrics["n_iterations"])
             if "converged" in metrics:
                 train_entry["converged"] = bool(metrics["converged"])
-            train_metadata[agent_name].append(train_entry)
+            train_metadata[agent_key].append(train_entry)
 
             per_seed_curves[str(seed)] = {
                 "train_time_sec": float(metrics["train_time_sec"]),
@@ -471,22 +532,25 @@ def run_baseline_suite(
                 n_episodes=cfg.eval_episodes_per_seed,
                 greedy=True,
                 condition="baseline",
+                agent_id=agent_key,
             )
             raw_records.extend(ep_records)
 
-            if seed == demo_seed:
-                seed42_agents[spec.key] = (spec, agent)
-                if isinstance(agent, ValueIterationAgent):
+            if seed == demo_train_seed:
+                demo_agents[agent_key] = (spec, agent)
+                if isinstance(agent, ValueIterationAgent) and dp_agent_ref is None:
+                    dp_key_ref = agent_key
                     dp_agent_ref = agent
                     dp_residuals_ref = curve
 
-        training_curves_payload["agents"][agent_name] = {
-            "key": spec.key,
+        training_curves_payload["agents"][agent_key] = {
+            "key": agent_key,
+            "agent_name": spec.agent_cls.name,
             "display_name": spec.display_name,
             "seeds": per_seed_curves,
         }
-        if spec.key in {"td", "pg"}:
-            learning_curves_for_plot[agent_name] = curves_list
+        if not issubclass(spec.agent_cls, ValueIterationAgent):
+            learning_curves_for_plot[agent_key] = curves_list
 
     raw_df = pd.DataFrame(raw_records, columns=list(RAW_EPISODE_COLUMNS))
     summary_df = summarize_baseline_results(
@@ -511,17 +575,23 @@ def run_baseline_suite(
 
     generated_figures: list[Path] = []
     if generate_figures:
-        dp_rows = summary_df[summary_df["agent"] == ValueIterationAgent.name]
+        dp_rows = (
+            summary_df[summary_df["agent"] == dp_key_ref]
+            if dp_key_ref is not None
+            else pd.DataFrame()
+        )
         dp_return = float(dp_rows["reward_seed_mean"].iloc[0]) if not dp_rows.empty else None
         generated_figures = _save_baseline_figures(
             figures_dir=Path(figures_dir),
             gamma=cfg.gamma,
+            n_seeds=len(cfg.train_seeds),
             dp_agent=dp_agent_ref,
             dp_residuals=dp_residuals_ref,
             dp_baseline_return=dp_return,
             learning_curves=learning_curves_for_plot,
-            seed42_agents=seed42_agents,
-            demo_seed=demo_seed,
+            demo_agents=demo_agents,
+            demo_train_seed=demo_train_seed,
+            demo_eval_seed=demo_eval_seed,
             gif_fps=gif_fps,
             gif_dpi=gif_dpi,
         )
@@ -535,6 +605,8 @@ def run_baseline_suite(
         "summary_md_path": summary_md_path,
         "curves_json_path": curves_json_path,
         "figures": generated_figures,
+        "demo_train_seed": demo_train_seed,
+        "demo_eval_seed": demo_eval_seed,
     }
 
 

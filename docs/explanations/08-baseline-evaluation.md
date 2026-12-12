@@ -44,21 +44,25 @@ def evaluate_frozen_agent(
     n_episodes: int = EVAL_EPISODES_PER_SEED,
     greedy: bool = True,
     condition: str = "baseline",
+    agent_id: str | None = None,
 ) -> list[dict[str, Any]]:
     ...
     for ep_idx in range(n_episodes):
         eval_seed = make_eval_seed(train_seed, ep_idx)
-        rng = make_rng(eval_seed)
-        state, info = env.reset(seed=eval_seed)
+        env_ss, agent_ss = np.random.SeedSequence(eval_seed).spawn(2)
+        env_seed = int(env_ss.generate_state(1, dtype=np.uint32)[0])
+        agent_seed = int(agent_ss.generate_state(1, dtype=np.uint32)[0])
+        agent_rng = make_rng(agent_seed)
+        state, info = env.reset(seed=env_seed)
         while not (terminated or truncated):
-            action = int(agent.select_action(state, greedy=greedy, rng=rng))
+            action = int(agent.select_action(state, greedy=greedy, rng=agent_rng))
             state, reward, terminated, truncated, info = env.step(action)
 ```
 
 ### Plain-English Explanation
-- **Zero training-noise leakage:** `evaluate_frozen_agent()` never calls `agent.train()` or updates any table. It calls `agent.select_action(state, greedy=True, rng=rng)`, which deterministically picks the learned `argmax` action across all three RL families (including Softmax REINFORCE).
-- **Zero seed leakage:** Each held-out episode uses `make_eval_seed(train_seed, ep_idx) = 10_000 + train_seed * 100 + ep_idx`. Every evaluation seed is `>= 10,000`, so all `5 × 100 = 500` held-out seeds are pairwise unique, completely disjoint from `TRAIN_SEEDS = (42, 101, 202, 303, 404)`, and identically paired across DP, TD, and PG.
-- **Per-episode schema:** Every episode logs one flat dictionary with 10 columns (`agent`, `train_seed`, `condition`, `ep_idx`, `eval_seed`, `total_reward`, `steps`, `success`, `hit_hazard`, `coins_collected`), exported to `experiments/results/baseline_raw.csv` (`3 × 5 × 100 = 1,500` rows).
+- **Zero training-noise leakage:** `evaluate_frozen_agent()` never calls `agent.train()` or updates any table. It calls `agent.select_action(state, greedy=True, rng=agent_rng)`, which deterministically picks the learned `argmax` action across all three RL families (including Softmax REINFORCE).
+- **Zero seed leakage & independent RNG streams:** Each held-out episode uses `make_eval_seed(train_seed, ep_idx) = 10_000 + train_seed * 100 + ep_idx`, then spawns two independent child seeds via `np.random.SeedSequence(eval_seed).spawn(2)`—one for `env.reset()` and one for `agent.select_action()`—so environment randomness and agent randomness never correlate while remaining 100% reproducible and disjoint from `TRAIN_SEEDS = (42, 101, 202, 303, 404)`.
+- **Canonical identity & per-episode schema:** Each agent specification in `run_baseline_suite()` is identified by its unique `spec.key` (`"dp"`, `"td"`, `"pg"`), preventing collisions even when two specs share the same `agent_cls`. Every episode logs one flat dictionary with 10 columns (`agent`, `train_seed`, `condition`, `ep_idx`, `eval_seed`, `total_reward`, `steps`, `success`, `hit_hazard`, `coins_collected`), exported to `experiments/results/baseline_raw.csv` (`3 × 5 × 100 = 1,500` rows).
 
 ---
 
@@ -82,17 +86,17 @@ In `experiments/results/baseline_summary.csv`, we report **two** standard deviat
 
 Running `MPLBACKEND=Agg python -m gridquest.eval.evaluate` produces the full Milestone 3 baseline deliverable set:
 
-1. **15 Frozen Checkpoints (`experiments/checkpoints/{dp,td,pg}_seed{42,101,202,303,404}.npz`):** Compact NumPy archives (`< 20 KB` each) saved right after training and reused directly by Issue `#9`'s zero-retraining robustness benchmark.
+1. **15 Frozen Checkpoints (`experiments/checkpoints/{dp,td,pg}_seed{42,101,202,303,404}.npz`):** Compact NumPy archives (`12–22 KB` each) saved right after training and reused directly by Issue `#9`'s zero-retraining robustness benchmark.
 2. **Quantitative Tables & Logs (`experiments/results/`):**
    - `baseline_raw.csv` — all `1,500` individual held-out episodes.
    - `baseline_summary.csv` — machine-readable per-agent summary (per-seed & all-episode stats, `gamma`, budget, wall-clock `train_time_sec`).
-   - `baseline_summary.md` — clean Markdown table ready for Report §5.
-   - `baseline_training_curves.json` — full per-seed training curves and timing metadata.
+   - `baseline_summary.md` — clean Markdown table ready for Report §5 (with per-agent `Seeds`, `Eps/Seed`, and `Eval Eps` columns).
+   - `baseline_training_curves.json` — full unrounded per-seed training curves and timing metadata (preserving DP Bellman residuals below `1e-6`).
 3. **Core Visual Deliverables (`report/figures/`):**
    - `fig_learning_curves.png` — TD & PG 5-seed mean ± std training return curves (100-episode moving average) with a horizontal dashed DP optimal reference line (`gamma = 0.99`).
    - `fig_dp_bellman_residuals.png` — Value Iteration Bellman residual convergence on a log-scale y-axis with the $\theta = 10^{-8}$ threshold.
    - `fig_dp_value_heatmap_mask0.png` — 6×6 $V^*(r, c, \text{mask}=0)$ value heatmap with `(0, 0)` top-left, overlaid numeric values, and greedy policy arrows.
-   - `demo_dp_baseline.gif`, `demo_td_baseline.gif`, `demo_pg_baseline.gif` — compact seed-42 frozen greedy animated replays (`fps=4`).
+   - `demo_dp_baseline.gif`, `demo_td_baseline.gif`, `demo_pg_baseline.gif` — compact frozen greedy animated replays rolled out from the first configured training checkpoint (`cfg.train_seeds[0]`) using its held-out evaluation seed `make_eval_seed(cfg.train_seeds[0], 0)` (`fps=4`).
 
 ---
 

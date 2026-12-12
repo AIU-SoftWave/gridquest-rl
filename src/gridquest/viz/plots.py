@@ -79,10 +79,18 @@ def _style_axes(ax: Axes) -> None:
     ax.set_axisbelow(True)
 
 
+_AGENT_KEY_ALIASES: dict[str, str] = {
+    "dp": "value_iteration",
+    "td": "q_learning",
+    "pg": "reinforce",
+}
+
+
 def _agent_color(name: str, index: int) -> str:
     """Known agents keep their slot; unknown names take the next free slot in order."""
-    if name in AGENT_COLORS:
-        return AGENT_COLORS[name]
+    canonical = _AGENT_KEY_ALIASES.get(name, name)
+    if canonical in AGENT_COLORS:
+        return AGENT_COLORS[canonical]
     return SERIES_COLORS[(len(AGENT_COLORS) + index) % len(SERIES_COLORS)]
 
 
