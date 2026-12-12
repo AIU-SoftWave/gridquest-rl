@@ -180,7 +180,7 @@ $$
 R_{\text{total}} = 10.0 + 3(3.0) - 0.2(18) = 15.40,
 $$
 
-and exact optimal discounted value $V^*_{0.99}(s_0)=13.570462$. The competing 10-step route through $C_2$ and $C_3$ (without $C_1$) yields $R_{\text{total}}=14.00$ and $V^*_{0.99}(s_0)=12.987554$, so the extra eight-step detour to $C_1$ is worthwhile at $\gamma=0.99$: it costs $8\times 0.2=1.6$ in step penalties and adds $3.0$, for a net gain of $1.4$. At $\gamma=0.95$ the discounting reverses this comparison and the 10-step two-coin route is optimal, with $V^*_{0.95}(s_0)=9.610218$; this is why the project fixes $\gamma=0.99$ throughout. These values are the ground-truth benchmark for the DP, TD, and PG experiments in Sections 3–5.
+and exact optimal discounted value $V^*_{0.99}(s_0)=13.570462$. The competing 10-step route through $C_2$ and $C_3$ (without $C_1$) yields $R_{\text{total}}=14.00$ and discounted return $G_0=12.987554$, so the extra eight-step detour to $C_1$ is worthwhile at $\gamma=0.99$: it costs $8\times 0.2=1.6$ in step penalties and adds $3.0$, for a net gain of $1.4$. At $\gamma=0.95$ the discounting reverses this comparison and the 10-step two-coin route is optimal, with $V^*_{0.95}(s_0)=9.610218$; this is why the project fixes $\gamma=0.99$ throughout. These values are the ground-truth benchmark for the DP, TD, and PG experiments in Sections 3–5.
 
 ### 2.8 Environment Reset and Step Logic
 
