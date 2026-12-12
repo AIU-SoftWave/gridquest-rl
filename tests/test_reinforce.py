@@ -822,3 +822,19 @@ def test_load_rejects_invalid_checkpoints(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="NaN"):
         agent.load(tmp_path / "bad_baseline_values.npz")
+
+
+def test_train_overrides_are_persisted_in_checkpoint(tmp_path: Path) -> None:
+    agent = ReinforceAgent(n_episodes=50)
+    agent.train(_baseline_env(), seed=42, n_episodes=3, lr_policy=0.05, use_baseline=False)
+
+    assert agent.n_episodes == 3
+    assert agent.lr_policy == 0.05
+    assert agent.use_baseline is False
+
+    agent.save(tmp_path / "pg.npz")
+    loaded = ReinforceAgent()
+    loaded.load(tmp_path / "pg.npz")
+    assert loaded.n_episodes == 3
+    assert loaded.lr_policy == 0.05
+    assert loaded.use_baseline is False

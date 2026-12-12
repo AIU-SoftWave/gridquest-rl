@@ -132,6 +132,7 @@ def test_default_gamma_matches_experiment_config() -> None:
     [
         ("baseline", 0.99, 13.570462),  # docs/mdp_specification.md §5.2 (all 3 coins, L=18)
         ("baseline", 0.95, 9.610218),  # §5.1 (C2 + C3 only, L=10)
+        ("variant_reward_shift", 0.99, 7.607130),  # §5.3 (project gamma)
         ("variant_reward_shift", 0.95, 5.024960),  # §5.3
     ],
 )

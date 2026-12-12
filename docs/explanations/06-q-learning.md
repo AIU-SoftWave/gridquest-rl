@@ -1,4 +1,4 @@
-﻿# 06 — Tabular Q-Learning & Hyperparameter Sweep (Complete Code & RL Guide)
+# 06 — Tabular Q-Learning & Hyperparameter Sweep (Complete Code & RL Guide)
 
 > **Who is this for?** Anyone — even if you have **never studied Reinforcement Learning or Temporal-Difference (TD) control before**. This guide walks through every building block of [`src/gridquest/agents/q_learning.py`](../../src/gridquest/agents/q_learning.py) and [`experiments/sweep_td.py`](../../experiments/sweep_td.py) in plain English.
 

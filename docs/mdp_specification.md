@@ -263,7 +263,7 @@ Collecting all 3 coins in minimum steps ($L = 18$) follows:
 ### 5.3 Comparison with `variant_reward_shift` (`coin_reward = +0.2`)
 - When `coin_reward` drops from `+3.0` to `+0.2`, picking up a coin yields `-0.2 + 0.2 = 0.0`.
 - Any extra detour step to reach `C1=(0, 4)` costs `-0.2` per step (`-1.6` across 8 extra steps) for only `+0.2` coin bonus → **net loss of `-1.40` undiscounted return**.
-- Thus, the optimal policy under `variant_reward_shift` takes the 10-step path through `C2` and `C3` (`R_total = 8.40`, $V^*_{0.95}(s_0) = 5.024960$), whereas a frozen $\gamma = 0.99$ baseline policy still detours to `C1` and drops to `R_total = 7.00`!
+- Thus, the optimal policy under `variant_reward_shift` takes the 10-step path through `C2` and `C3` (`R_total = 8.40`, $V^*_{0.99}(s_0) = 7.607130$; $V^*_{0.95}(s_0) = 5.024960$), whereas a frozen $\gamma = 0.99$ baseline policy still detours to `C1` and drops to `R_total = 7.00`!
 
 ---
 
