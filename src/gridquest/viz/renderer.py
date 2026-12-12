@@ -363,10 +363,13 @@ def record_episode_gif(
     greedy: bool = True,
     fps: int = 4,
     title: str = "",
+    dpi: int = 100,
 ) -> Path:
     """Roll out an episode and export an animated ``.gif`` via ``PillowWriter``."""
     if isinstance(fps, bool) or not isinstance(fps, int) or fps <= 0:
         raise ValueError(f"fps must be a positive integer, got {fps!r}.")
+    if isinstance(dpi, bool) or not isinstance(dpi, int) or dpi <= 0:
+        raise ValueError(f"dpi must be a positive integer, got {dpi!r}.")
 
     target = Path(save_path)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -407,7 +410,7 @@ def record_episode_gif(
             repeat=False,
             cache_frame_data=False,
         )
-        anim.save(str(target), writer=PillowWriter(fps=fps))
+        anim.save(str(target), writer=PillowWriter(fps=fps), dpi=dpi)
     finally:
         plt.close(fig)
 
