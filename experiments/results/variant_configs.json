@@ -1,0 +1,66 @@
+{
+  "baseline_key": "baseline",
+  "single_factor_validated": true,
+  "presets": {
+    "baseline": {
+      "name": "baseline",
+      "start_mode": "fixed",
+      "slip_prob": 0.0,
+      "coin_reward": 3.0,
+      "step_penalty": -0.2,
+      "goal_reward": 10.0,
+      "hazard_penalty": -10.0,
+      "max_steps": 60
+    },
+    "variant_start_shift": {
+      "name": "variant_start_shift",
+      "start_mode": "random_valid",
+      "slip_prob": 0.0,
+      "coin_reward": 3.0,
+      "step_penalty": -0.2,
+      "goal_reward": 10.0,
+      "hazard_penalty": -10.0,
+      "max_steps": 60
+    },
+    "variant_slip_shift": {
+      "name": "variant_slip_shift",
+      "start_mode": "fixed",
+      "slip_prob": 0.25,
+      "coin_reward": 3.0,
+      "step_penalty": -0.2,
+      "goal_reward": 10.0,
+      "hazard_penalty": -10.0,
+      "max_steps": 60
+    },
+    "variant_reward_shift": {
+      "name": "variant_reward_shift",
+      "start_mode": "fixed",
+      "slip_prob": 0.0,
+      "coin_reward": 0.2,
+      "step_penalty": -0.2,
+      "goal_reward": 10.0,
+      "hazard_penalty": -10.0,
+      "max_steps": 60
+    }
+  },
+  "single_factor_diffs_vs_baseline": {
+    "variant_start_shift": {
+      "start_mode": {
+        "baseline": "fixed",
+        "variant": "random_valid"
+      }
+    },
+    "variant_slip_shift": {
+      "slip_prob": {
+        "baseline": 0.0,
+        "variant": 0.25
+      }
+    },
+    "variant_reward_shift": {
+      "coin_reward": {
+        "baseline": 3.0,
+        "variant": 0.2
+      }
+    }
+  }
+}

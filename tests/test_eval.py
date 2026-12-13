@@ -10,6 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import stats
 
 import gridquest.eval.evaluate as eval_module
 from gridquest.agents import (
@@ -21,16 +22,21 @@ from gridquest.agents import (
     make_eval_seed,
     make_rng,
 )
-from gridquest.env import ACTION_DOWN, ACTION_RIGHT, ENV_PRESETS, GridQuestEnv
+from gridquest.env import ACTION_DOWN, ACTION_RIGHT, ENV_PRESETS, EnvConfig, GridQuestEnv
 from gridquest.eval import (
     DEFAULT_AGENT_SPECS,
     RAW_EPISODE_COLUMNS,
+    ROBUSTNESS_SUMMARY_COLUMNS,
     SUMMARY_COLUMNS,
     AgentSpec,
+    compute_ci95,
     evaluate_frozen_agent,
+    evaluate_with_freeze_guard,
     format_baseline_summary_markdown,
     run_baseline_suite,
+    run_robustness_suite,
     summarize_baseline_results,
+    validate_single_factor_variants,
 )
 
 
@@ -519,6 +525,202 @@ def test_run_baseline_suite_end_to_end_smoke(tmp_path: Path) -> None:
         "demo_dp_baseline.gif",
         "demo_td_baseline.gif",
         "demo_pg_baseline.gif",
+    ):
+        fpath = fig_dir / fname
+        assert fpath.exists()
+        assert fpath.stat().st_size > 0
+
+
+class _NoTrainFrozenAgent(_SpyAgent):
+    """Agent whose ``train()`` must never be called during robustness evaluation."""
+
+    name = "no_train_frozen"
+
+    def train(self, env: GridQuestEnv, seed: int, **kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("train() must never be invoked during frozen robustness evaluation.")
+
+
+class _MutatingAgent(_SpyAgent):
+    """Mock misbehaving agent that mutates its policy inside ``select_action()``."""
+
+    name = "mutating_agent"
+
+    def select_action(
+        self,
+        state: int,
+        greedy: bool = True,
+        rng: np.random.Generator | None = None,
+    ) -> int:
+        # Mutate a valid probability row during evaluation to trigger the freeze guard
+        self._policy[0] = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+        return super().select_action(state, greedy=greedy, rng=rng)
+
+
+def test_compute_ci95_hand_calculation_and_zero_variance() -> None:
+    values = [10.0, 12.0, 14.0, 16.0, 18.0]
+    mean, std, halfwidth = compute_ci95(values)
+
+    expected_std = float(np.sqrt(10.0))
+    expected_hw = float(stats.t.ppf(0.975, df=4) * (expected_std / np.sqrt(5.0)))
+    assert mean == pytest.approx(14.0)
+    assert std == pytest.approx(expected_std)
+    assert halfwidth == pytest.approx(expected_hw)
+
+    # Zero-variance deterministic baseline must return 0.0 (never NaN)
+    z_mean, z_std, z_hw = compute_ci95([15.4] * 5)
+    assert z_mean == pytest.approx(15.4)
+    assert z_std == 0.0
+    assert z_hw == 0.0
+    assert np.isfinite(z_hw)
+
+    # Single sample returns 0.0 spread
+    assert compute_ci95([7.5]) == (7.5, 0.0, 0.0)
+
+    with pytest.raises(ValueError):
+        compute_ci95([])
+    with pytest.raises(ValueError):
+        compute_ci95([1.0, float("nan")])
+
+
+def test_validate_single_factor_variants_enforces_exact_one_field_diff() -> None:
+    diffs = validate_single_factor_variants(ENV_PRESETS)
+    assert set(diffs.keys()) == {
+        "variant_start_shift",
+        "variant_slip_shift",
+        "variant_reward_shift",
+    }
+    assert list(diffs["variant_start_shift"].keys()) == ["start_mode"]
+    assert list(diffs["variant_slip_shift"].keys()) == ["slip_prob"]
+    assert list(diffs["variant_reward_shift"].keys()) == ["coin_reward"]
+
+    two_factor = dict(ENV_PRESETS)
+    two_factor["bad_two_factor"] = EnvConfig(
+        name="bad_two_factor",
+        start_mode="fixed",
+        slip_prob=0.25,
+        coin_reward=0.2,
+    )
+    with pytest.raises(ValueError, match="exactly 1"):
+        validate_single_factor_variants(two_factor)
+
+    zero_factor = dict(ENV_PRESETS)
+    zero_factor["bad_zero_factor"] = EnvConfig(name="bad_zero_factor")
+    with pytest.raises(ValueError, match="exactly 1"):
+        validate_single_factor_variants(zero_factor)
+
+
+def test_freeze_guard_blocks_mutation_and_never_calls_train(tmp_path: Path) -> None:
+    env = GridQuestEnv(ENV_PRESETS["variant_slip_shift"])
+
+    # (a) Valid frozen agent passes freeze guard and never invokes train()
+    frozen = _NoTrainFrozenAgent()
+    records = evaluate_with_freeze_guard(
+        frozen, env, train_seed=42, n_episodes=3, condition="variant_slip_shift", agent_id="frozen"
+    )
+    assert len(records) == 3
+
+    # Also verify run_robustness_suite never invokes train() on loaded checkpoints
+    ckpt_dir = tmp_path / "checkpoints"
+    frozen.save(ckpt_dir / "frozen_seed42.npz")
+    cfg = ExperimentConfig(
+        train_seeds=(42,),
+        eval_episodes_per_seed=2,
+        gamma=0.99,
+        output_dir=tmp_path,
+    )
+    suite_res = run_robustness_suite(
+        config=cfg,
+        agent_specs=(AgentSpec("frozen", _NoTrainFrozenAgent, "Frozen"),),
+        generate_figures=False,
+    )
+    assert suite_res["freeze_checks_passed"] == 4
+
+    # (b) Mutating agent must fail the programmatic freeze guard with RuntimeError
+    mutator = _MutatingAgent()
+    with pytest.raises(RuntimeError, match="Freeze guard violated"):
+        evaluate_with_freeze_guard(
+            mutator,
+            env,
+            train_seed=42,
+            n_episodes=2,
+            condition="variant_slip_shift",
+            agent_id="mutator",
+        )
+
+
+def test_run_robustness_suite_smoke_in_tmp_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    custom_out = tmp_path / "custom_robustness"
+    ckpt_dir = custom_out / "checkpoints"
+    fig_dir = tmp_path / "figs"
+
+    # Pre-save 2-seed frozen checkpoints for DP and _NoTrainFrozenAgent
+    dp_agent = ValueIterationAgent(gamma=0.99)
+    dp_agent.train(GridQuestEnv(ENV_PRESETS["baseline"]), seed=42)
+    frozen_agent = _NoTrainFrozenAgent()
+    for seed in (42, 101):
+        dp_agent.save(ckpt_dir / f"dp_seed{seed}.npz")
+        frozen_agent.save(ckpt_dir / f"spy_seed{seed}.npz")
+
+    cfg = ExperimentConfig(
+        train_seeds=(42, 101),
+        eval_episodes_per_seed=5,
+        gamma=0.99,
+        output_dir=custom_out,
+    )
+    specs = (
+        AgentSpec(key="dp", agent_cls=ValueIterationAgent, display_name="DP"),
+        AgentSpec(key="spy", agent_cls=_NoTrainFrozenAgent, display_name="Spy"),
+    )
+    before_figs = set(plt.get_fignums())
+
+    result = run_robustness_suite(
+        figures_dir=fig_dir,
+        config=cfg,
+        agent_specs=specs,
+        generate_figures=True,
+    )
+
+    assert not (tmp_path / "experiments").exists()
+    assert set(plt.get_fignums()) == before_figs
+    assert result["freeze_checks_passed"] == 2 * 2 * 4
+
+    assert result["variant_configs_path"].exists()
+    assert result["seeds_json_path"].exists()
+    assert result["raw_csv_path"].exists()
+    assert result["summary_csv_path"].exists()
+    assert result["summary_md_path"].exists()
+
+    variant_cfg_json = json.loads(result["variant_configs_path"].read_text(encoding="utf-8"))
+    assert variant_cfg_json["single_factor_validated"] is True
+    assert set(variant_cfg_json["presets"].keys()) == set(ENV_PRESETS.keys())
+
+    seeds_json = json.loads(result["seeds_json_path"].read_text(encoding="utf-8"))
+    assert seeds_json["train_seeds"] == [42, 101]
+    assert seeds_json["n_eval_episodes"] == 5
+    assert seeds_json["gamma"] == pytest.approx(0.99)
+
+    raw_df = pd.read_csv(result["raw_csv_path"])
+    assert len(raw_df) == 2 * 2 * 4 * 5
+    assert tuple(raw_df.columns) == RAW_EPISODE_COLUMNS
+
+    summary_df = pd.read_csv(result["summary_csv_path"])
+    assert len(summary_df) == 2 * 4
+    assert tuple(summary_df.columns) == ROBUSTNESS_SUMMARY_COLUMNS
+    dp_base = summary_df[
+        (summary_df["agent"] == "dp") & (summary_df["condition"] == "baseline")
+    ].iloc[0]
+    assert dp_base["mean_return"] == pytest.approx(15.40)
+    assert dp_base["ci95_return_halfwidth"] == 0.0
+    assert dp_base["delta_return_vs_baseline"] == pytest.approx(0.0)
+    assert dp_base["rank_by_return"] == 1
+
+    for fname in (
+        "fig_robustness_return_ci.png",
+        "fig_robustness_success_ci.png",
+        "fig_robustness_delta_heatmap.png",
     ):
         fpath = fig_dir / fname
         assert fpath.exists()

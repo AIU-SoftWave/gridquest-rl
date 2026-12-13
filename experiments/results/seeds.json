@@ -1,0 +1,21 @@
+{
+  "train_seeds": [
+    42,
+    101,
+    202,
+    303,
+    404
+  ],
+  "n_eval_episodes": 100,
+  "gamma": 0.99,
+  "conditions": [
+    "baseline",
+    "variant_start_shift",
+    "variant_slip_shift",
+    "variant_reward_shift"
+  ],
+  "eval_seed_formula": "10_000 + train_seed * 100 + ep_idx",
+  "paired_across_conditions": true,
+  "child_seed_derivation": "np.random.SeedSequence(eval_seed).spawn(2) -> independent uint32 env_seed for env.reset(seed=env_seed) and agent_seed for make_rng(agent_seed)",
+  "freeze_checks_passed": 60
+}
