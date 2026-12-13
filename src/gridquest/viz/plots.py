@@ -439,6 +439,67 @@ def plot_robustness_bars(
 # ---------------------------------------------------------------------------
 # 5. Robustness delta heatmap (return & success drop vs. baseline)
 # ---------------------------------------------------------------------------
+def _build_delta_matrix(
+    metric_map: Mapping[str, Mapping[str, float]],
+    agents: Sequence[str],
+    variants: Sequence[str],
+) -> np.ndarray:
+    """Validate and pivot ``metric_map[agent][variant]`` into a 2D float matrix."""
+    mat = np.empty((len(agents), len(variants)), dtype=np.float64)
+    for i, agent in enumerate(agents):
+        row_map = metric_map[agent]
+        for j, var in enumerate(variants):
+            if var not in row_map:
+                raise ValueError(f"Missing variant {var!r} for agent {agent!r}.")
+            mat[i, j] = float(row_map[var])
+    return mat
+
+
+def _draw_delta_panel(
+    fig: Figure,
+    ax: Axes,
+    mat: np.ndarray,
+    agents: Sequence[str],
+    x_labels: Sequence[str],
+    subtitle: str,
+    fmt: str,
+    cbar_label: str,
+) -> None:
+    """Render one diverging delta-heatmap subplot with colorbar and cell labels."""
+    max_abs = float(np.max(np.abs(mat))) if mat.size else 1.0
+    bound = max(max_abs, 1e-3)
+    norm = TwoSlopeNorm(vmin=-bound, vcenter=0.0, vmax=bound)
+    im = ax.imshow(mat, cmap=VALUE_CMAP, norm=norm, aspect="auto")
+    cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    cbar.set_label(cbar_label, color=TEXT_SECONDARY, fontsize=9)
+    cbar.ax.tick_params(colors=TEXT_SECONDARY, labelsize=8.5)
+
+    for i in range(mat.shape[0]):
+        for j in range(mat.shape[1]):
+            val = mat[i, j]
+            level = float(norm(val))
+            ink = "#ffffff" if abs(level - 0.5) > 0.30 else TEXT_PRIMARY
+            ax.text(
+                j,
+                i,
+                fmt.format(val),
+                ha="center",
+                va="center",
+                color=ink,
+                fontsize=9.5,
+                fontweight="bold",
+            )
+
+    ax.set_xticks(range(len(x_labels)))
+    ax.set_xticklabels(x_labels, color=TEXT_PRIMARY, fontsize=9)
+    ax.set_yticks(range(len(agents)))
+    ax.set_yticklabels(agents, color=TEXT_PRIMARY, fontsize=9.5, fontweight="bold")
+    ax.tick_params(length=0)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.set_title(subtitle, color=TEXT_PRIMARY, fontsize=10.5, loc="left", pad=8)
+
+
 def plot_robustness_delta_heatmap(
     delta_return: Mapping[str, Mapping[str, float]],
     delta_success_pp: Mapping[str, Mapping[str, float]],
@@ -458,64 +519,38 @@ def plot_robustness_delta_heatmap(
     if set(agents) != set(delta_success_pp):
         raise ValueError("delta_return and delta_success_pp must contain the same agents.")
 
-    if variants is None:
-        variants = list(next(iter(delta_return.values())))
-    variant_list = list(variants)
+    variant_list = list(next(iter(delta_return.values())) if variants is None else variants)
     if not variant_list:
         raise ValueError("variants must be non-empty.")
 
-    ret_mat = np.empty((len(agents), len(variant_list)), dtype=np.float64)
-    suc_mat = np.empty((len(agents), len(variant_list)), dtype=np.float64)
-    for i, agent in enumerate(agents):
-        for j, var in enumerate(variant_list):
-            if var not in delta_return[agent] or var not in delta_success_pp[agent]:
-                raise ValueError(f"Missing variant {var!r} for agent {agent!r}.")
-            ret_mat[i, j] = float(delta_return[agent][var])
-            suc_mat[i, j] = float(delta_success_pp[agent][var])
+    ret_mat = _build_delta_matrix(delta_return, agents, variant_list)
+    suc_mat = _build_delta_matrix(delta_success_pp, agents, variant_list)
 
     fig, (ax_ret, ax_suc) = plt.subplots(
         1, 2, figsize=(max(9.0, 2.4 * len(variant_list) + 3.5), max(3.6, 0.9 * len(agents) + 1.5))
     )
     x_labels = [v.replace("variant_", "").replace("_", "\n") for v in variant_list]
 
-    panels = (
-        (ax_ret, ret_mat, "Δ Mean Return vs. Baseline", "{:+.2f}", "Δ return"),
-        (ax_suc, suc_mat, "Δ Success Rate vs. Baseline (pp)", "{:+.1f} pp", "Δ success (pp)"),
+    _draw_delta_panel(
+        fig,
+        ax_ret,
+        ret_mat,
+        agents,
+        x_labels,
+        subtitle="Δ Mean Return vs. Baseline",
+        fmt="{:+.2f}",
+        cbar_label="Δ return",
     )
-
-    for ax, mat, subtitle, fmt, cbar_label in panels:
-        max_abs = float(np.max(np.abs(mat))) if mat.size else 1.0
-        bound = max(max_abs, 1e-3)
-        norm = TwoSlopeNorm(vmin=-bound, vcenter=0.0, vmax=bound)
-        im = ax.imshow(mat, cmap=VALUE_CMAP, norm=norm, aspect="auto")
-        cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
-        cbar.set_label(cbar_label, color=TEXT_SECONDARY, fontsize=9)
-        cbar.ax.tick_params(colors=TEXT_SECONDARY, labelsize=8.5)
-
-        for i in range(mat.shape[0]):
-            for j in range(mat.shape[1]):
-                val = mat[i, j]
-                level = float(norm(val))
-                ink = "#ffffff" if abs(level - 0.5) > 0.30 else TEXT_PRIMARY
-                ax.text(
-                    j,
-                    i,
-                    fmt.format(val),
-                    ha="center",
-                    va="center",
-                    color=ink,
-                    fontsize=9.5,
-                    fontweight="bold",
-                )
-
-        ax.set_xticks(range(len(variant_list)))
-        ax.set_xticklabels(x_labels, color=TEXT_PRIMARY, fontsize=9)
-        ax.set_yticks(range(len(agents)))
-        ax.set_yticklabels(agents, color=TEXT_PRIMARY, fontsize=9.5, fontweight="bold")
-        ax.tick_params(length=0)
-        for spine in ax.spines.values():
-            spine.set_visible(False)
-        ax.set_title(subtitle, color=TEXT_PRIMARY, fontsize=10.5, loc="left", pad=8)
+    _draw_delta_panel(
+        fig,
+        ax_suc,
+        suc_mat,
+        agents,
+        x_labels,
+        subtitle="Δ Success Rate vs. Baseline (pp)",
+        fmt="{:+.1f} pp",
+        cbar_label="Δ success (pp)",
+    )
 
     fig.suptitle(title, color=TEXT_PRIMARY, fontsize=12, fontweight="bold", y=1.02)
     fig.tight_layout()

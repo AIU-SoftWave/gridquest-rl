@@ -17,6 +17,7 @@ Run headless via::
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, fields
 from pathlib import Path
@@ -86,7 +87,7 @@ def compute_ci95(values: Sequence[float] | np.ndarray) -> tuple[float, float, fl
         return mean, 0.0, 0.0
 
     std = float(np.std(arr, ddof=1))
-    if std == 0.0:
+    if math.isclose(std, 0.0, abs_tol=1e-15):
         return mean, 0.0, 0.0
 
     t_crit = float(stats.t.ppf(0.975, df=arr.size - 1))
@@ -466,6 +467,86 @@ def _save_robustness_figures(
     return generated
 
 
+def _select_presets(
+    conditions: Sequence[str],
+    presets: Mapping[str, EnvConfig] | None,
+) -> dict[str, EnvConfig]:
+    """Resolve and validate the ordered mapping of requested environment presets."""
+    active_presets = dict(ENV_PRESETS if presets is None else presets)
+    selected_presets: dict[str, EnvConfig] = {}
+    for cond_name in conditions:
+        if cond_name not in active_presets:
+            raise ValueError(
+                f"Unknown condition {cond_name!r}; available: {sorted(active_presets)}."
+            )
+        selected_presets[cond_name] = active_presets[cond_name]
+    return selected_presets
+
+
+def _load_frozen_agent(spec: AgentSpec, seed: int, checkpoints_dir: Path) -> BaseAgent:
+    """Load and validate one frozen baseline checkpoint without calling ``train()``."""
+    ckpt_path = checkpoints_dir / f"{spec.key}_seed{seed}.npz"
+    if not ckpt_path.exists():
+        raise FileNotFoundError(
+            f"Missing frozen checkpoint {ckpt_path}; run Issue #8 baseline evaluation first."
+        )
+    agent = spec.agent_cls()
+    agent.load(ckpt_path)
+    validate_policy(agent.get_policy())
+    return agent
+
+
+def _evaluate_agent_across_conditions(
+    agent: BaseAgent,
+    agent_key: str,
+    seed: int,
+    eval_episodes_per_seed: int,
+    selected_presets: Mapping[str, EnvConfig],
+) -> tuple[list[dict[str, Any]], int]:
+    """Evaluate one frozen checkpoint across all conditions with freeze-guard checks."""
+    records: list[dict[str, Any]] = []
+    checks = 0
+    for cond_name, env_cfg in selected_presets.items():
+        env = GridQuestEnv(env_cfg)
+        records.extend(
+            evaluate_with_freeze_guard(
+                agent=agent,
+                env=env,
+                train_seed=seed,
+                n_episodes=eval_episodes_per_seed,
+                condition=cond_name,
+                agent_id=agent_key,
+            )
+        )
+        checks += 1
+    return records, checks
+
+
+def _evaluate_all_checkpoints(
+    agent_specs: Sequence[AgentSpec],
+    train_seeds: Sequence[int],
+    eval_episodes_per_seed: int,
+    checkpoints_dir: Path,
+    selected_presets: Mapping[str, EnvConfig],
+) -> tuple[list[dict[str, Any]], int]:
+    """Load every frozen checkpoint and roll out all conditions."""
+    raw_records: list[dict[str, Any]] = []
+    freeze_checks_passed = 0
+    for spec in agent_specs:
+        for seed in train_seeds:
+            agent = _load_frozen_agent(spec, seed, checkpoints_dir)
+            records, checks = _evaluate_agent_across_conditions(
+                agent=agent,
+                agent_key=spec.key,
+                seed=seed,
+                eval_episodes_per_seed=eval_episodes_per_seed,
+                selected_presets=selected_presets,
+            )
+            raw_records.extend(records)
+            freeze_checks_passed += checks
+    return raw_records, freeze_checks_passed
+
+
 def run_robustness_suite(
     output_dir: Path | str | None = None,
     checkpoints_dir: Path | str | None = None,
@@ -488,42 +569,16 @@ def run_robustness_suite(
     results_dir = resolved_output_dir / "results"
     results_dir.mkdir(parents=True, exist_ok=True)
 
-    active_presets = dict(ENV_PRESETS if presets is None else presets)
-    selected_presets: dict[str, EnvConfig] = {}
-    for cond_name in cfg.conditions:
-        if cond_name not in active_presets:
-            raise ValueError(f"Unknown condition {cond_name!r}; available: {sorted(active_presets)}.")
-        selected_presets[cond_name] = active_presets[cond_name]
-
+    selected_presets = _select_presets(cfg.conditions, presets)
     variant_diffs = validate_single_factor_variants(selected_presets, baseline_key="baseline")
 
-    raw_records: list[dict[str, Any]] = []
-    freeze_checks_passed = 0
-
-    for spec in agent_specs:
-        for seed in cfg.train_seeds:
-            ckpt_path = resolved_checkpoints_dir / f"{spec.key}_seed{seed}.npz"
-            if not ckpt_path.exists():
-                raise FileNotFoundError(
-                    f"Missing frozen checkpoint {ckpt_path}; run Issue #8 baseline evaluation first."
-                )
-
-            agent = spec.agent_cls()
-            agent.load(ckpt_path)
-            validate_policy(agent.get_policy())
-
-            for cond_name, env_cfg in selected_presets.items():
-                env = GridQuestEnv(env_cfg)
-                records = evaluate_with_freeze_guard(
-                    agent=agent,
-                    env=env,
-                    train_seed=seed,
-                    n_episodes=cfg.eval_episodes_per_seed,
-                    condition=cond_name,
-                    agent_id=spec.key,
-                )
-                freeze_checks_passed += 1
-                raw_records.extend(records)
+    raw_records, freeze_checks_passed = _evaluate_all_checkpoints(
+        agent_specs=agent_specs,
+        train_seeds=cfg.train_seeds,
+        eval_episodes_per_seed=cfg.eval_episodes_per_seed,
+        checkpoints_dir=resolved_checkpoints_dir,
+        selected_presets=selected_presets,
+    )
 
     raw_df = pd.DataFrame(raw_records, columns=list(RAW_EPISODE_COLUMNS))
     summary_df = summarize_robustness_results(
