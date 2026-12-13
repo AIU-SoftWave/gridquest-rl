@@ -5,6 +5,7 @@ from gridquest.viz.plots import (
     plot_convergence,
     plot_learning_curves,
     plot_robustness_bars,
+    plot_robustness_delta_heatmap,
     plot_value_heatmap,
 )
 from gridquest.viz.renderer import (
@@ -18,6 +19,7 @@ __all__ = [
     "plot_convergence",
     "plot_learning_curves",
     "plot_robustness_bars",
+    "plot_robustness_delta_heatmap",
     "plot_value_heatmap",
     "record_episode_gif",
     "render_frame",
