@@ -72,7 +72,7 @@ SECTION_STANDFIRSTS = {
     4: "All three agents share one BaseAgent contract, disjoint held-out evaluation seeds, and baseline-only hyperparameter tuning.",
     5: "Value Iteration and Q-Learning both hit the 15.40 optimum on baseline, yet rankings flip on every unseen shift across 6,000 frozen rollouts.",
     6: "Tabular scaling, unvisited states, transition-risk blindness, and hard-coded reward weights motivate neural, risk-sensitive extensions.",
-    7: "All deliverables map directly to 19 merged GitHub pull requests (#16–#34) verified across all five team members.",
+    7: "All deliverables map directly to 21 merged GitHub pull requests (#16–#36) verified across all five team members.",
 }
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
