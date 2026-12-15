@@ -5,7 +5,7 @@ Single-command reproducible build from repository root::
     uvx --with weasyprint --with markdown python3 report/build_report.py
 
 Reads ``report/GridQuest_RL_Final_Report.md``, auto-installs ``mathjax-full``
-into ``/tmp/gridquest-mathjax`` if needed, renders all LaTeX equations to vector
+into ``~/.cache/gridquest-rl/mathjax`` if needed, renders all LaTeX equations to vector
 SVGs, generates all 10 figures as 100%-scale vector SVGs at the exact 110.7 mm
 body measure directly from committed data and checkpoints, and writes
 ``report/GridQuest_RL_Final_Report.pdf``.
@@ -80,8 +80,9 @@ REPORT_DIR = REPO_ROOT / "report"
 FONTS_DIR = REPORT_DIR / "assets" / "fonts"
 SOURCE_MD = REPORT_DIR / "GridQuest_RL_Final_Report.md"
 OUTPUT_PDF = REPORT_DIR / "GridQuest_RL_Final_Report.pdf"
-SVG_TMP_DIR = Path("/tmp/gridquest_report_svgs")
-MATHJAX_DIR = Path("/tmp/gridquest-mathjax")
+CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "gridquest-rl"
+SVG_TMP_DIR = CACHE_ROOT / "report_svgs"
+MATHJAX_DIR = CACHE_ROOT / "mathjax"
 
 FIGURE_SOURCES = {
     "fig1_gridworld_map.png": "src/gridquest/env/gridworld.py",
@@ -856,7 +857,8 @@ def _render_fig10_case3(plt: Any, out_path: Path) -> None:
 def render_all_svgs() -> None:
     """Generate all 10 vector figure SVGs at 110.7 mm width into SVG_TMP_DIR."""
     plt = _configure_matplotlib()
-    SVG_TMP_DIR.mkdir(parents=True, exist_ok=True)
+    CACHE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    SVG_TMP_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     _render_fig1_map(plt, SVG_TMP_DIR / "fig1_gridworld_map.svg")
     _render_fig2_transition(plt, SVG_TMP_DIR / "fig2_state_transition.svg")
     _render_fig3_learning_curves(plt, SVG_TMP_DIR / "fig_learning_curves.svg")
@@ -887,7 +889,7 @@ def _ensure_svgs_built() -> None:
 
 
 def _ensure_mathjax() -> None:
-    """Install mathjax-full into /tmp/gridquest-mathjax if missing."""
+    """Install mathjax-full into MATHJAX_DIR (~/.cache/gridquest-rl/mathjax) if missing."""
     pkg_entry = MATHJAX_DIR / "node_modules" / "mathjax-full" / "js" / "mathjax.js"
     if pkg_entry.exists():
         return
@@ -895,9 +897,10 @@ def _ensure_mathjax() -> None:
     if npm_bin is None:
         raise RuntimeError(
             f"MathJax not found at {pkg_entry} and 'npm' is not on PATH. "
-            "Install Node.js/npm or pre-install mathjax-full into /tmp/gridquest-mathjax."
+            f"Install Node.js/npm or pre-install mathjax-full into {MATHJAX_DIR}."
         )
-    MATHJAX_DIR.mkdir(parents=True, exist_ok=True)
+    CACHE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    MATHJAX_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     subprocess.run(
         [npm_bin, "--prefix", str(MATHJAX_DIR), "install", "--no-save", "mathjax-full"],
         check=True,
@@ -1036,9 +1039,9 @@ def _compact_table8(tbl_inner: str) -> str:
     rows = re.findall(r"<tr>(.*?)</tr>", tbl_inner, flags=re.S)
     out_rows = [
         "<thead><tr>"
-        "<th>Agent</th><th>Budget</th><th>Seed Return</th>"
-        "<th>All-Ep Return</th><th>Coins / Steps</th><th>Time (s)</th>"
-        "</tr></thead><tbody>"
+        + "<th>Agent</th><th>Budget</th><th>Seed Return</th>"
+        + "<th>All-Ep Return</th><th>Coins / Steps</th><th>Time (s)</th>"
+        + "</tr></thead><tbody>"
     ]
     for r_html in rows[1:]:
         cells = [re.sub(r"</?t[hd][^>]*>", "", c).strip() for c in re.findall(r"<t[hd][^>]*>.*?</t[hd]>", r_html, flags=re.S)]
@@ -1064,9 +1067,9 @@ def _compact_table10(tbl_inner: str) -> str:
     }
     out_rows = [
         "<thead><tr>"
-        "<th>Agent</th><th>Return ± CI (Δ)</th><th>Success ± CI (Δ pp)</th>"
-        "<th>Hazard</th><th>Coins / Steps</th><th>Rank</th>"
-        "</tr></thead><tbody>"
+        + "<th>Agent</th><th>Return ± CI (Δ)</th><th>Success ± CI (Δ pp)</th>"
+        + "<th>Hazard</th><th>Coins / Steps</th><th>Rank</th>"
+        + "</tr></thead><tbody>"
     ]
     current_cond = None
     for r_html in rows[1:]:
@@ -1095,8 +1098,8 @@ def _compact_table11(tbl_inner: str) -> str:
     rows = re.findall(r"<tr>(.*?)</tr>", tbl_inner, flags=re.S)
     out_rows = [
         "<thead><tr>"
-        "<th>Member &amp; Role</th><th>Merged PRs</th><th>Code &amp; Tests</th><th>Figures &amp; Report</th>"
-        "</tr></thead><tbody>"
+        + "<th>Member &amp; Role</th><th>Merged PRs</th><th>Code &amp; Tests</th><th>Figures &amp; Report</th>"
+        + "</tr></thead><tbody>"
     ]
     for r_html in rows[1:]:
         cells = [re.sub(r"</?t[hd][^>]*>", "", c).strip() for c in re.findall(r"<t[hd][^>]*>.*?</t[hd]>", r_html, flags=re.S)]
@@ -1845,7 +1848,7 @@ def build_pdf() -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build GridQuest-RL Final Report PDF.")
-    parser.add_argument("--render-svgs-only", action="store_true", help="Only render vector SVGs to /tmp.")
+    parser.add_argument("--render-svgs-only", action="store_true", help="Only render vector SVGs to user cache.")
     args = parser.parse_args()
     if args.render_svgs_only:
         render_all_svgs()
