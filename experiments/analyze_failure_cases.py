@@ -135,6 +135,65 @@ def _extract_trails(trajectory: list[dict[str, Any]]) -> list[list[tuple[int, in
     return trails
 
 
+def _print_slip_trace(
+    label: str,
+    eval_seed: int,
+    env_seed: int,
+    trajectory: list[dict[str, Any]],
+) -> None:
+    """Print step-by-step slip trace diagnostics for a verified rollout."""
+    print(
+        f"\n[{label} verified] eval_seed={eval_seed} env_seed={env_seed} "
+        f"steps={len(trajectory) - 1} ret={trajectory[-1]['total_reward']:.2f}"
+    )
+    for i in range(1, len(trajectory)):
+        prev_e, curr_e = trajectory[i - 1], trajectory[i]
+        pr, pc, pm = decode_state(prev_e["state"])
+        cr, cc, cm = decode_state(curr_e["state"])
+        act = int(curr_e["action"])
+        dr, dc = ACTION_DELTAS[act]
+        er, ec = pr + dr, pc + dc
+        intended = (
+            (er, ec)
+            if (0 <= er < N_ROWS and 0 <= ec < N_COLS and (er, ec) not in WALLS)
+            else (pr, pc)
+        )
+        slipped = (cr, cc) != intended
+        print(
+            f"  step={curr_e['step']:2d} ({pr},{pc}) mask={pm:03b} {ACTION_NAMES[act]:5s} -> "
+            f"({cr},{cc}) mask={cm:03b} slipped={str(slipped):5s} "
+            f"rew={curr_e['reward']:+5.1f} tot={curr_e['total_reward']:+6.2f}"
+        )
+
+
+def _save_terminal_frame_png(
+    env: GridQuestEnv,
+    trajectory: list[dict[str, Any]],
+    title: str,
+    save_path: Path,
+    dpi: int = 150,
+) -> Path:
+    """Save the terminal frame of ``trajectory`` with its full movement trail as PNG."""
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+    trails = _extract_trails(trajectory)
+    last = trajectory[-1]
+    fig, _ = render_frame(
+        env=env,
+        state=last["state"],
+        step=last["step"],
+        total_reward=last["total_reward"],
+        trail=trails[-1],
+        title=title,
+        action=last["action"],
+        outcome=_frame_outcome(last),
+    )
+    try:
+        fig.savefig(save_path, dpi=dpi, bbox_inches="tight")
+    finally:
+        plt.close(fig)
+    return save_path
+
+
 def _save_side_by_side_gif(
     env: GridQuestEnv,
     left_traj: list[dict[str, Any]],
@@ -412,20 +471,7 @@ def main() -> None:
     td_c2 = rollout_trajectory(env_slip, td_42, seed=c2_env_seed, greedy=True)
     _verify_against_csv(raw_df, "td", 42, "variant_slip_shift", 20, td_c2)
 
-    print(f"\n[Case 2 verified] eval_seed={c2_eval_seed} env_seed={c2_env_seed} steps={len(td_c2)-1} ret={td_c2[-1]['total_reward']:.2f}")
-    for i in range(1, len(td_c2)):
-        prev_e, curr_e = td_c2[i - 1], td_c2[i]
-        pr, pc, pm = decode_state(prev_e["state"])
-        cr, cc, cm = decode_state(curr_e["state"])
-        act = int(curr_e["action"])
-        dr, dc = ACTION_DELTAS[act]
-        er, ec = pr + dr, pc + dc
-        intended = (er, ec) if (0 <= er < N_ROWS and 0 <= ec < N_COLS and (er, ec) not in WALLS) else (pr, pc)
-        slipped = (cr, cc) != intended
-        print(
-            f"  step={curr_e['step']:2d} ({pr},{pc}) mask={pm:03b} {ACTION_NAMES[act]:5s} -> "
-            f"({cr},{cc}) mask={cm:03b} slipped={str(slipped):5s} rew={curr_e['reward']:+5.1f} tot={curr_e['total_reward']:+6.2f}"
-        )
+    _print_slip_trace("Case 2", c2_eval_seed, c2_env_seed, td_c2)
 
     gif2 = record_episode_gif(
         env=env_slip,
@@ -438,6 +484,39 @@ def main() -> None:
         dpi=100,
     )
     print(f"  Saved {gif2} ({gif2.stat().st_size / 1024:.1f} KB)")
+
+    # Supplementary Case 2b: Mid-route slip from (3, 2) into H1=(2, 2) (ep_idx=39)
+    c2b_eval_seed = 14239
+    c2b_env_seed = _derive_env_seed(c2b_eval_seed)
+    td_c2b = rollout_trajectory(env_slip, td_42, seed=c2b_env_seed, greedy=True)
+    _verify_against_csv(raw_df, "td", 42, "variant_slip_shift", 39, td_c2b)
+    _print_slip_trace("Case 2b", c2b_eval_seed, c2b_env_seed, td_c2b)
+    pre_slip_state = td_c2b[-2]["state"]
+    pr_b, pc_b, pm_b = decode_state(pre_slip_state)
+    print(
+        f"  Q({pr_b},{pc_b},mask={pm_b:03b}) [UP,RIGHT,DOWN,LEFT] = "
+        f"{[round(float(v), 4) for v in td_42.q_table[pre_slip_state]]}"
+    )
+
+    png2b = _save_terminal_frame_png(
+        env=env_slip,
+        trajectory=td_c2b,
+        title="Q-Learning Slip Shift (seed 42, ep 39)",
+        save_path=FIGURES_DIR / "failure_td_slip_shift.png",
+        dpi=150,
+    )
+    gif2b = record_episode_gif(
+        env=env_slip,
+        agent=td_42,
+        save_path=FIGURES_DIR / "failure_td_slip_shift.gif",
+        seed=c2b_env_seed,
+        greedy=True,
+        fps=4,
+        title="Q-Learning Slip Shift (seed 42, ep 39)",
+        dpi=100,
+    )
+    print(f"  Saved {png2b} ({png2b.stat().st_size / 1024:.1f} KB)")
+    print(f"  Saved {gif2b} ({gif2b.stat().st_size / 1024:.1f} KB)")
 
     # ------------------------------------------------------------------
     # Failure Case 3: Reward Schedule Shift (ep_idx=0 across dp/td/pg)

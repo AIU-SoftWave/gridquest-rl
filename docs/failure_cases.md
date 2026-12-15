@@ -1,6 +1,6 @@
 # Concrete Robustness Failure Cases & Per-Algorithm Diagnostics
 
-> **Goal:** Connect aggregate zero-retraining robustness drops (see [`experiments/results/robustness_summary.md`](../experiments/results/robustness_summary.md)) to **three step-by-step, 100%-reproducible failure trajectories** from [`experiments/results/robustness_raw.csv`](../experiments/results/robustness_raw.csv) (Rubric Section 6.e).
+> **Goal:** Connect aggregate zero-retraining robustness drops (see [`experiments/results/robustness_summary.md`](../experiments/results/robustness_summary.md)) to **concrete, 100%-reproducible failure trajectories** from [`experiments/results/robustness_raw.csv`](../experiments/results/robustness_raw.csv) (Rubric Section 6.e).
 >
 > All traces below were re-executed from the strictly frozen baseline `.npz` checkpoints (zero `train()` calls) using the exact `SeedSequence(eval_seed).spawn(2)` environment seed derivation via [`experiments/analyze_failure_cases.py`](../experiments/analyze_failure_cases.py).
 
@@ -11,7 +11,8 @@
 | Case | Condition | Agent(s) | `train_seed` | `ep_idx` | `eval_seed` | Start Cell | Steps | Coins | Total Return | Outcome |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | **1** | `variant_start_shift` | `td` / `pg` (vs. `dp`) | `42` | `15` | `14215` | `(4, 3)` (`mask=000`) | `60` / `60` (vs. `18`) | `1` / `0` (vs. `3`) | `-9.00` / `-12.00` (vs. `+15.40`) | Timeout (`steps=60`) vs. DP `GOAL` |
-| **2** | `variant_slip_shift` | `td` | `42` | `20` | `14220` | `(0, 0)` (`mask=000`) | `22` | `3` | `-5.40` | Slipped into `H2=(3, 4)` (`hit_hazard=True`) |
+| **2** | `variant_slip_shift` | `td` | `42` | `20` | `14220` | `(0, 0)` (`mask=000`) | `22` | `3` | `-5.40` | Slipped `(4, 4) -> H2=(3, 4)` (`hit_hazard=True`) |
+| **2b** | `variant_slip_shift` | `td` | `42` | `39` | `14239` | `(0, 0)` (`mask=000`) | `6` | `1` | `-8.20` | Mid-route slip `(3, 2) -> H1=(2, 2)` (`hit_hazard=True`) |
 | **3** | `variant_reward_shift` | `dp`, `td`, `pg` | `42` / `101` | `0` | `14200` / `20100` | `(0, 0)` (`mask=000`) | `18` / `18` | `3` / `2` | `+7.00` / `+6.80` (vs. `+8.40` optimal) | Suboptimal coin detour (`-1.40` / `-1.60` vs. optimal) |
 
 ---
@@ -57,6 +58,16 @@ Under `greedy=True`, `np.argmax` breaks ties toward index `0` (`UP`), leading to
   - `agent=td, train_seed=42, condition=variant_slip_shift, ep_idx=20, eval_seed=14220, total_reward=-5.4, steps=22, success=False, hit_hazard=True, coins_collected=3`
 - **Derived Child Env Seed:** `470013735` (starts at `S=(0, 0)`, `slip_prob=0.25`).
 
+### Aggregate Q-Learning Degradation (`baseline` vs. `variant_slip_shift`)
+
+Across the 500-episode benchmark (`5 seeds × 100 episodes` in [`experiments/results/robustness_summary.csv`](../experiments/results/robustness_summary.csv)), introducing a `25%` perpendicular slip probability severely degrades the deterministic-trained TD policy (`td_seed42.npz`, trained with `gamma=0.99`, `alpha=0.20`, `epsilon_decay=0.9985`, `q_init=15.0`, `n_episodes=5000`):
+
+| Condition | Mean Return ± 95% CI | Success Rate ± 95% CI | Hazard Rate | Mean Coins | Mean Steps |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `baseline` (`slip_prob = 0.00`) | `15.40 ± 0.00` | `100.0% ± 0.0%` | `0.0%` | `3.00` | `18.00` |
+| `variant_slip_shift` (`slip_prob = 0.25`) | `-1.56 ± 1.81` | `31.0% ± 6.4%` | `60.2%` | `1.86` | `21.09` |
+| **Shift Delta ($\Delta$)** | **`-16.96`** | **`-69.0 pp`** | **`+60.2 pp`** | **`-1.14`** | **`+3.09`** |
+
 ### Full Step-by-Step Trajectory Trace (`ep_idx=20`, `eval_seed=14220`)
 
 | Step | From `(r, c)` | Coin Mask | Intended Action | Intended Cell | Actual Cell | Slipped? | Step Reward | Cumulative Return |
@@ -88,9 +99,29 @@ At step 20, `td` holds all 3 coins (`+5.00`) one cell above `G=(5, 5)`. On step 
 
 ![Failure Case 2: Q-Learning slipping into H2=(3,4) on variant_slip_shift (seed 42, ep 20)](../report/figures/failure_case2_slip_hazard.gif)
 
+### Supplementary Case 2b — Mid-Route Hazard Slip into `H1=(2, 2)` (`ep_idx=39`, `eval_seed=14239`)
+
+- **CSV Record (`experiments/results/robustness_raw.csv`):**
+  - `agent=td, train_seed=42, condition=variant_slip_shift, ep_idx=39, eval_seed=14239, total_reward=-8.2, steps=6, success=False, hit_hazard=True, coins_collected=1`
+- **Derived Child Env Seed:** `1386206982` (starts at `S=(0, 0)`, `slip_prob=0.25`).
+- **Animated Rollout:** [`report/figures/failure_td_slip_shift.gif`](../report/figures/failure_td_slip_shift.gif)
+
+| Step | From `(r, c)` | Coin Mask | Intended Action | Intended Cell | Actual Cell | Slipped? | Step Reward | Cumulative Return |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `1` | `(0, 0)` | `000` | `DOWN` | `(1, 0)` | `(1, 0)` | No | `-0.2` | `-0.20` |
+| `2` | `(1, 0)` | `000` | `DOWN` | `(2, 0)` | `(2, 0)` | No | `-0.2` | `-0.40` |
+| `3` | `(2, 0)` | `000` | `RIGHT` | `(2, 1)` | `(2, 1)` (`C2`) | No | `+2.8` | `+2.40` |
+| `4` | `(2, 1)` | `010` | `DOWN` | `(3, 1)` | `(3, 1)` | No | `-0.2` | `+2.20` |
+| `5` | `(3, 1)` | `010` | `RIGHT` | `(3, 2)` | `(3, 2)` | No | `-0.2` | `+2.00` |
+| **`6`** | **`(3, 2)`** | **`010`** | **`RIGHT`** | **`(3, 3)`** | **`(2, 2)` (`H1`)** | **Yes (`UP`)** | **`-10.2`** | **`-8.20`** |
+
+Whereas `ep_idx=20` fails in the final `(4, 4)` corridor after collecting all 3 coins, `ep_idx=39` demonstrates how deterministic pathing fails **mid-route** right beneath `H1=(2, 2)`: at `(3, 2, mask=010)`, the frozen `Q`-table holds `Q(3, 2, 010) = [-10.2, 12.2087, 11.8867, 11.5689]`, so `td` commands `RIGHT` (`12.2087`) toward `(3, 3)` and immediately suffers the `12.5%` perpendicular `UP` slip into `H1=(2, 2)` (`-10.2` terminal reward, `-8.20` total).
+
+![Supplementary Case 2b: Q-Learning mid-route slip into H1=(2,2) on variant_slip_shift (seed 42, ep 39)](../report/figures/failure_td_slip_shift.png)
+
 ### Root-Cause Diagnosis & Mitigation
-- **Root Cause:** Trained under `slip_prob = 0.0`, the frozen policy assumes exact deterministic transitions and therefore treats narrow corridors adjacent to hazards (`(4, 4)` flanked by `H2=(3, 4)` and `H3=(5, 4)`) as zero-risk. Moreover, even from `(4, 5)`, `DOWN` has a 12.5% chance of slipping left into `(4, 4)`—whereas an agent trained with transition noise would value safer recovery actions or avoid hazard-adjacent paths whenever possible.
-- **How to Mitigate (if retraining were allowed):** Train with **stochastic dynamics / action-noise domain randomization** (non-zero transition slip during training) or optimize a **risk-sensitive objective** (e.g., CVaR or worst-case/penalized Bellman backup) so policies maintain safety buffers away from hazards.
+- **Root Cause:** Trained under `slip_prob = 0.0`, the frozen policy assumes exact deterministic transitions and therefore treats tight corridors directly adjacent to hazards — both `(3, 2)` directly below `H1=(2, 2)` and `(4, 4)` flanked by `H2=(3, 4)` and `H3=(5, 4)` — as zero-risk. Moreover, even from `(4, 5)`, `DOWN` has a 12.5% chance of slipping left into `(4, 4)`, whereas an agent trained with transition noise would value safer recovery actions or avoid hazard-adjacent paths whenever possible.
+- **How to Mitigate (if retraining were allowed):** Train with **stochastic dynamics / action-noise domain randomization** (e.g., sampling $p_{\text{slip}} \in [0.0, 0.25]$ during training) or optimize a **risk-sensitive objective** (e.g., CVaR or worst-case/pessimistic Bellman backup) so policies maintain safety buffers away from hazards.
 
 ---
 
@@ -141,7 +172,7 @@ The script loads the frozen `.npz` checkpoints from `experiments/checkpoints/`, 
 
 1. **Walk me step-by-step through your assigned failure case—what state was the agent in, what action did it pick, and why?**
    - *Case 1 (`variant_start_shift`, `eval_seed=14215`):* `td` and `pg` spawn at `s0 = 216 = (4, 3, mask=000)`, which was never visited during baseline training from `(0, 0)`, leaving `Q(216) = [15.0, 15.0, 15.0, 15.0]` and `theta[216] = [0.0, 0.0, 0.0, 0.0]`. Greedy tie-breaking picks `UP` -> `(3, 3, 000)`; `td` then loops back to `(4, 3, 100)` (`C3`) and hits `(5, 3, 100)` (`Q=[12.0755, 0.1219, 12.1852, 12.1452]`), repeatedly bumping `DOWN` into the bottom edge for 57 steps until timeout (`-9.00`), while `pg` reaches `(1, 4, 000)` and bumps `DOWN` into wall `(2, 4)` (`-12.00`). Meanwhile `dp` solves `s0=216` in 18 steps (`+15.40`).
-   - *Case 2 (`variant_slip_shift`, `eval_seed=14220`):* `td` collects all 3 coins and reaches `(4, 5)` at step 20 (`+5.00`). On step 21 it intends `DOWN` into `G=(5, 5)` (`Q=9.80`) but slips left into `(4, 4)` (`+4.80`). On step 22 at `(4, 4, 111)` (`Q=[-10.0141, 9.502, -7.4942, 9.1898]`), it picks `RIGHT` back toward `(4, 5)` and slips perpendicularly `UP` into hazard `H2=(3, 4)` (`-10.2`, ending at `-5.40`).
+   - *Case 2 (`variant_slip_shift`, `eval_seed=14220` & `eval_seed=14239`):* In `ep_idx=20`, `td` collects all 3 coins and reaches `(4, 5)` at step 20 (`+5.00`). On step 21 it intends `DOWN` into `G=(5, 5)` (`Q=9.80`) but slips left into `(4, 4)` (`+4.80`). On step 22 at `(4, 4, 111)` (`Q=[-10.0141, 9.502, -7.4942, 9.1898]`), it picks `RIGHT` back toward `(4, 5)` and slips perpendicularly `UP` into hazard `H2=(3, 4)` (`-10.2`, ending at `-5.40`). In `ep_idx=39`, `td` reaches `(3, 2, 010)` at step 5, selects `RIGHT` (`Q=12.2087`), and slips perpendicularly `UP` into `H1=(2, 2)` on step 6 (`-8.20`).
    - *Case 3 (`variant_reward_shift`, `eval_seed=14200` / `20100`):* Frozen `dp` and `td` still follow their 18-step baseline route, taking an 11-step detour after `C3=(4, 3)` up to `C1=(0, 4)` (`+8` steps = `-1.60` for `+0.20` reward = `-1.40` net loss, scoring `+7.00` vs. `+8.40` optimal 10-step 2-coin route), and `pg` seed 101 scores `+6.80` over 18 steps.
 2. **If we were allowed to modify training (while keeping the test variant unseen), what technique would improve robustness against your failure mode?**
    - *Start shift:* Exploring starts / start-state domain randomization (and state generalization features).
